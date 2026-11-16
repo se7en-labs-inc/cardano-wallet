@@ -399,8 +399,7 @@ emptyGenesis gp =
 -- | The protocol client version. Distinct from the codecs version.
 nodeToClientVersions :: [NodeToClientVersion]
 nodeToClientVersions =
-    -- Node 11.2 requires V23: it no longer offers the versions below it.
-    [NodeToClientV_16 .. NodeToClientV_23]
+    [NodeToClientV_23]
 
 --------------------------------------------------------------------------------
 --

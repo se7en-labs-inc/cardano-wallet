@@ -152,6 +152,8 @@ module Cardano.Wallet
     , dummyChangeAddressGen
     , selectionToUnsignedTx
     , readNodeTipStateForTxWrite
+    , pparamsForTxWrite
+    , txWriteEra
     , buildSignSubmitTransaction
     , buildTransaction
     , buildAndSignTransaction
@@ -316,12 +318,19 @@ import Cardano.Ledger.Api.Tx.Body
     , outputsTxBodyL
     , withdrawalsTxBodyL
     )
+import Cardano.Ledger.BaseTypes
+    ( BoundedRational (unboundRational)
+    , unNonZero
+    )
 import Cardano.Ledger.Binary
     ( serialize'
     , shelleyProtVer
     )
 import Cardano.Ledger.Conway
     ( hardforkConwayBootstrapPhase
+    )
+import Cardano.Ledger.Conway.PParams
+    ( ConwayEraPParams (ppRefScriptCostMultiplierG, ppRefScriptCostStrideG)
     )
 import Cardano.Ledger.Core
     ( certsTxBodyL
@@ -2529,13 +2538,70 @@ readNodeTipStateForTxWrite netLayer = do
             throwIO
                 $ ExceptionWriteTxEra
                 $ ErrNodeNotYetInRecentEra nopp
-        Right pp@(Write.PParamsInAnyRecentEra era _) ->
-            case era of
-                Write.RecentEraDijkstra ->
-                    throwIO
-                        $ ExceptionWriteTxEra
-                        $ ErrEraNotYetSupported "Dijkstra"
-                _ -> pure (pp, timeTranslation)
+        Right pp ->
+            either
+                (throwIO . ExceptionWriteTxEra)
+                (pure . (,timeTranslation))
+                (pparamsForTxWrite pp)
+
+-- | The protocol parameters the wallet builds a transaction with, given the
+-- protocol parameters of the node's era.
+--
+-- The wallet builds, balances and signs transactions in the Conway format, also
+-- when the node is in Dijkstra. A Dijkstra node decodes a submitted Conway
+-- transaction with the Dijkstra decoder, which accepts Conway's four-element
+-- encoding when its @is_valid@ flag is @true@, and validates the result under
+-- the Dijkstra rules. The transaction id is the hash of the body bytes, so it
+-- does not change.
+--
+-- Dijkstra parameters are therefore downgraded to Conway parameters with the
+-- ledger's 'Ledger.downgradePParams', which keeps every parameter the two eras
+-- share, protocol version included, and drops the Dijkstra-only ones.
+--
+-- Both eras compute the minimum fee with @getConwayMinFeeTx@ and count the
+-- same bytes for the size of a transaction, so a transaction balanced under
+-- the downgraded parameters pays the Dijkstra minimum fee. The one difference
+-- is the reference script fee: Conway fixes the stride and multiplier of its
+-- tiers, while Dijkstra reads them from its parameters. The downgrade is
+-- refused when the Dijkstra tiers could charge more than Conway's for the same
+-- reference scripts.
+pparamsForTxWrite
+    :: Write.PParamsInAnyRecentEra
+    -> Either ErrWriteTxEra Write.PParamsInAnyRecentEra
+pparamsForTxWrite = \case
+    Write.PParamsInAnyRecentEra Write.RecentEraDijkstra pp
+        | refScriptTiersNoDearer pp conwayPP ->
+            Right $ Write.PParamsInAnyRecentEra Write.RecentEraConway conwayPP
+        | otherwise ->
+            Left $ ErrEraNotYetSupported "Dijkstra"
+      where
+        conwayPP = Ledger.downgradePParams () pp
+    pp ->
+        Right pp
+  where
+    -- Every byte of reference script costs the base price times the
+    -- multiplier to the power of the number of whole strides before it. With
+    -- Conway's multiplier at least 1, a Dijkstra multiplier no higher and a
+    -- stride no shorter price every byte no higher than Conway does.
+    refScriptTiersNoDearer dijkstraPP conwayPP =
+        unboundRational (dijkstraPP ^. ppRefScriptCostMultiplierG)
+            <= unboundRational (conwayPP ^. ppRefScriptCostMultiplierG)
+            && unNonZero (dijkstraPP ^. ppRefScriptCostStrideG)
+                >= unNonZero (conwayPP ^. ppRefScriptCostStrideG)
+
+-- | The latest era in which the wallet reads back a transaction it has sealed,
+-- given the node's era.
+--
+-- The wallet writes transactions in the Conway format, also when the node is
+-- in Dijkstra (see 'pparamsForTxWrite'). The Dijkstra decoder accepts Conway's
+-- encoding, so with the node's era as the latest candidate a sealed Conway
+-- transaction would be read back as a Dijkstra transaction, then signed,
+-- decoded and submitted as one. Reading no later than Conway keeps it a Conway
+-- transaction throughout.
+txWriteEra :: Read.EraValue Read.Era -> Read.EraValue Read.Era
+txWriteEra = \case
+    Read.EraValue Read.Dijkstra -> Read.EraValue Read.Conway
+    era -> era
 
 -- | Filter protocol parameters for recent eras.
 pparamsInRecentEra
@@ -2621,15 +2687,17 @@ balanceTx wrk pp timeTranslation partialTx = do
     -- Assumes the 'utxo' was queried from the node /after/ the 'era'. As
     -- rolling back to a previous era should be impossible, we know 'IsRecentEra
     -- era => IsRecentEra eraOfUTxO'.
+    --
+    -- A node in Dijkstra returns Dijkstra outputs while the wallet builds in
+    -- Conway (see 'pparamsForTxWrite'). Converting such an output fails only
+    -- when it holds what Conway cannot express: an inline PlutusV4 script or a
+    -- native script with a guard.
     forceUTxOToEra
         :: Write.MaybeInRecentEra Write.UTxO
         -> IO (Write.UTxO era)
     forceUTxOToEra = \case
         InRecentEraConway utxo -> hoist $ Write.forceUTxOToEra utxo
-        InRecentEraDijkstra _ ->
-            throwIO
-                $ ExceptionWriteTxEra
-                $ ErrEraNotYetSupported "Dijkstra"
+        InRecentEraDijkstra utxo -> hoist $ Write.forceUTxOToEra utxo
         InNonRecentEraBabbage -> impossibleRollback
         InNonRecentEraAlonzo -> impossibleRollback
         InNonRecentEraMary -> impossibleRollback
@@ -3609,7 +3677,7 @@ submitExternalTx
 submitExternalTx tr nw tl sealedTx = do
     -- FIXME: We read the current era to constrain the @sealedTx@ **twice**:
     -- once here for decodeTx, and once in postSealedTx before submitting.
-    era <- liftIO $ currentNodeEra nw
+    era <- liftIO $ txWriteEra <$> currentNodeEra nw
     let tx = walletTx $ decodeTx tl era sealedTx
         txid = tx ^. #txId
     _ <- traceResult (MsgSubmitExternalTx txid >$< tr) $ do

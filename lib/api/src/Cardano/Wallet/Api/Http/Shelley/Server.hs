@@ -2563,7 +2563,7 @@ signTransaction ctx (ApiT wid) body = do
                 $ \case
                     W.RootKeyAccessV2 ekey _mPayload userPwd -> do
                         cp <- lift $ atomically readCheckpoint
-                        era <- liftIO $ NW.currentNodeEra nl
+                        era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra nl
                         let sealedTxIn = body ^. #transaction . #getApiT
                             utxo = totalUTxO mempty cp
                         mSigned <-
@@ -2600,7 +2600,7 @@ signTransaction ctx (ApiT wid) body = do
                                 $ \flavor ->
                                     toWitnessCountCtx flavor (getState cp)
 
-                        era <- liftIO $ NW.currentNodeEra nl
+                        era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra nl
                         let sealedTx = body ^. #transaction . #getApiT
                         pure
                             $ W.signTransaction
@@ -3762,7 +3762,7 @@ decodeSharedTransaction
 decodeSharedTransaction ctx (ApiT wid) postData = do
     let ApiDecodeTransactionPostData (ApiT sealed) decryptMetadata = postData
     when (isJust decryptMetadata) $ error "not implemented"
-    era <- liftIO $ NW.currentNodeEra nl
+    era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra nl
     ( txinsOutsPaths
         , collateralInsOutsPaths
         , outsPath
@@ -3948,7 +3948,7 @@ decodeTransaction
     (ApiT wid)
     postData = do
         let ApiDecodeTransactionPostData (ApiT sealed) decryptMetadata = postData
-        era <- liftIO $ NW.currentNodeEra netLayer
+        era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra netLayer
         withWorkerCtx ctx wid liftE liftE $ \wrk -> do
             policyKeyM <-
                 fmap fst . eitherToMaybe <$> liftIO (W.readPolicyPublicKey wrk)
@@ -4130,7 +4130,7 @@ submitTransaction
 submitTransaction ctx apiw@(ApiT wid) apitx = do
     -- TODO: revisit/possibly set proper ttls in ADP-1193
     ttl <- liftIO $ W.transactionExpirySlot ti Nothing
-    era <- liftIO $ NW.currentNodeEra nl
+    era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra nl
 
     let sealedTx = getApiT . (view #serialisedTxSealed) $ apitx
 
@@ -4279,7 +4279,7 @@ submitSharedTransaction
     -> Handler ApiTxId
 submitSharedTransaction ctx apiw@(ApiT wid) apitx = do
     ttl <- liftIO $ W.transactionExpirySlot ti Nothing
-    era <- liftIO $ NW.currentNodeEra nl
+    era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra nl
 
     let sealedTx = getApiT . (view #serialisedTxSealed) $ apitx
 

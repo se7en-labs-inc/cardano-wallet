@@ -35,6 +35,9 @@ import Cardano.Balance.Tx.Balance
     ( ErrBalanceTx (..)
     , ErrBalanceTxAssetsInsufficientError (..)
     )
+import Cardano.Balance.Tx.Gen
+    ( mockPParams
+    )
 import Cardano.Balance.Tx.SizeEstimation
     ( TxWitnessTag (..)
     )
@@ -46,12 +49,27 @@ import Cardano.Crypto.WalletHD.Encrypted
     , encryptedPublic
     , publicKeyByteString
     )
+import Cardano.Ledger.Allegra.Scripts
+    ( ValidityInterval (..)
+    )
+import Cardano.Ledger.Api.PParams
+    ( ppRefScriptCostMultiplierL
+    , ppRefScriptCostStrideL
+    )
 import Cardano.Ledger.BaseTypes
     ( ProtVer (..)
+    , StrictMaybe (..)
+    , boundRational
+    , knownNonZeroBounded
     , natVersion
     )
 import Cardano.Ledger.Core
-    ( ppProtocolVersionL
+    ( EraTx (getMinFeeTx)
+    , downgradePParams
+    , ppProtocolVersionL
+    )
+import Cardano.Ledger.Metadata
+    ( Metadatum (I)
     )
 import Cardano.Mnemonic
     ( SomeMnemonic (..)
@@ -257,6 +275,12 @@ import Cardano.Wallet.Primitive.Types.Tx.TxOut
 import Cardano.Wallet.Primitive.Types.UTxO
     ( UTxO (..)
     )
+import Cardano.Wallet.Shelley.Transaction.Build
+    ( mkLedgerTx
+    )
+import Cardano.Wallet.Shelley.Transaction.Unsigned
+    ( toLedgerTxOut
+    )
 import Cardano.Wallet.Transaction
     ( TransactionLayer (..)
     , Withdrawal (..)
@@ -341,6 +365,9 @@ import Data.Either
 import Data.Function
     ( on
     , (&)
+    )
+import Data.Functor
+    ( (<&>)
     )
 import Data.Functor.Identity
     ( Identity (..)
@@ -471,10 +498,22 @@ import qualified Cardano.Address.Crypto.Wallet as CC
 import qualified Cardano.Balance.Tx.Eras as Write
     ( AnyRecentEra (AnyRecentEra)
     , Conway
+    , Dijkstra
     , RecentEra (RecentEraConway, RecentEraDijkstra)
     )
 import qualified Cardano.Balance.Tx.Tx as Write
     ( PParams
+    , PParamsInAnyRecentEra (PParamsInAnyRecentEra)
+    , Tx
+    , deserializeTx
+    , serializeTx
+    , unsafeMkTxIn
+    )
+import qualified Cardano.Ledger.Address as Ledger
+    ( Withdrawals (Withdrawals)
+    )
+import qualified Cardano.Ledger.Coin as Ledger
+    ( Coin (Coin)
     )
 import qualified Cardano.Wallet as W
 import qualified Cardano.Wallet.Address.Book as Sqlite
@@ -497,6 +536,8 @@ import qualified Data.Foldable as F
 import qualified Data.List as L
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
+import qualified Data.Sequence.Strict as StrictSeq
+import qualified Data.Set as Set
 import qualified Data.Text as T
 
 spec :: Spec
@@ -692,6 +733,76 @@ spec = describe "Cardano.WalletSpec" $ do
 
         it "does not query the registration in the bootstrap phase"
             $ IODeleg.assertDRepRegistered unqueried (ledgerPParams True) drep
+
+    describe "pparamsForTxWrite" $ do
+        let dijkstraPP = mockPParams @Write.Dijkstra
+            nodeConwayPP = ledgerPParams False
+            refused = Left (W.ErrEraNotYetSupported "Dijkstra")
+            multiplier r = set ppRefScriptCostMultiplierL (positive r)
+            positive = fromMaybe (error "not a positive interval") . boundRational
+
+        it "builds in Conway with the node's Dijkstra parameters downgraded"
+            $ conwayPParamsForTxWrite (inDijkstra dijkstraPP)
+                `shouldBe` Right (Just (downgradePParams () dijkstraPP))
+
+        it "builds with the node's Conway parameters as they are"
+            $ conwayPParamsForTxWrite
+                (Write.PParamsInAnyRecentEra Write.RecentEraConway nodeConwayPP)
+                `shouldBe` Right (Just nodeConwayPP)
+
+        it "charges a Conway transaction the minimum fee Dijkstra charges"
+            $ case conwayPParamsForTxWrite (inDijkstra dijkstraPP) of
+                Right (Just conwayPP) ->
+                    forM_ refScriptSizes $ \size ->
+                        getMinFeeTx conwayPP feeTestTx size
+                            `shouldBe` getMinFeeTx
+                                dijkstraPP
+                                (asReadByDijkstra feeTestTx)
+                                size
+                _ -> expectationFailure "expected Conway parameters"
+
+        it "accepts Dijkstra reference script tiers no dearer than Conway's" $ do
+            let cheaper =
+                    dijkstraPP
+                        & multiplier 1.1
+                        & set ppRefScriptCostStrideL (knownNonZeroBounded @30_000)
+            case conwayPParamsForTxWrite (inDijkstra cheaper) of
+                Right (Just conwayPP) ->
+                    forM_ refScriptSizes $ \size ->
+                        getMinFeeTx conwayPP feeTestTx size
+                            `shouldSatisfy` ( >=
+                                                getMinFeeTx
+                                                    cheaper
+                                                    (asReadByDijkstra feeTestTx)
+                                                    size
+                                            )
+                _ -> expectationFailure "expected Conway parameters"
+
+        it "refuses a Dijkstra reference script multiplier above Conway's"
+            $ conwayPParamsForTxWrite (inDijkstra (dijkstraPP & multiplier 1.3))
+                `shouldBe` refused
+
+        it "refuses a Dijkstra reference script stride below Conway's"
+            $ conwayPParamsForTxWrite
+                ( inDijkstra
+                    $ dijkstraPP
+                        & set ppRefScriptCostStrideL (knownNonZeroBounded @25_599)
+                )
+                `shouldBe` refused
+
+    describe "txWriteEra" $ do
+        it "reads a sealed transaction back no later than Conway"
+            $ map W.txWriteEra Read.knownEras
+                `shouldBe` map
+                    ( \case
+                        Read.EraValue Read.Dijkstra -> Read.EraValue Read.Conway
+                        era -> era
+                    )
+                    Read.knownEras
+
+        it "leaves every era up to Conway as it is"
+            $ forM_ (takeWhile (/= Read.EraValue Read.Dijkstra) Read.knownEras)
+            $ \era -> W.txWriteEra era `shouldBe` era
 
     describe "Migration" $ do
         describe "migrationPlanToSelectionWithdrawals" $ do
@@ -1087,6 +1198,51 @@ ledgerPParams bootstrap =
         ppProtocolVersionL
         (ProtVer (if bootstrap then natVersion @9 else natVersion @10) 0)
         dummyLedgerProtocolParameters
+
+-- | The Conway parameters that 'W.pparamsForTxWrite' builds with, 'Nothing'
+-- when it builds in another era, or its refusal.
+conwayPParamsForTxWrite
+    :: Write.PParamsInAnyRecentEra
+    -> Either W.ErrWriteTxEra (Maybe (Write.PParams Write.Conway))
+conwayPParamsForTxWrite pp =
+    W.pparamsForTxWrite pp <&> \case
+        Write.PParamsInAnyRecentEra Write.RecentEraConway conwayPP ->
+            Just conwayPP
+        Write.PParamsInAnyRecentEra Write.RecentEraDijkstra _ ->
+            Nothing
+
+inDijkstra :: Write.PParams Write.Dijkstra -> Write.PParamsInAnyRecentEra
+inDijkstra = Write.PParamsInAnyRecentEra Write.RecentEraDijkstra
+
+-- | Reference script sizes on both sides of the first tier boundaries, up to
+-- Conway's limit per transaction.
+refScriptSizes :: [Int]
+refScriptSizes = [0, 1, 25_599, 25_600, 25_601, 100_000, 204_800]
+
+-- | A Conway transaction with an input, an output, a validity interval and
+-- metadata, as the wallet builds them.
+feeTestTx :: Write.Tx Write.Conway
+feeTestTx =
+    mkLedgerTx
+        Write.RecentEraConway
+        (Set.singleton (Write.unsafeMkTxIn (BS.replicate 32 7) 0))
+        ( StrictSeq.singleton
+            $ toLedgerTxOut
+            $ TxOut
+                (Address (BS.pack (0x00 : replicate 56 1)))
+                (TokenBundle.fromCoin (Coin 2_000_000))
+        )
+        (Ledger.Coin 200_000)
+        (ValidityInterval SNothing (SJust (SlotNo 1_000_000)))
+        (Ledger.Withdrawals Map.empty)
+        mempty
+        mempty
+        (Map.singleton 674 (I 42))
+
+-- | A Conway transaction as a Dijkstra node reads it: its submission bytes
+-- decoded by the Dijkstra decoder.
+asReadByDijkstra :: Write.Tx Write.Conway -> Write.Tx Write.Dijkstra
+asReadByDijkstra = Write.deserializeTx . Write.serializeTx
 
 -- | Run 'W.assertIsVoting' on a self-withdrawal from the given reward account,
 -- with a network layer that answers the ledger's vote delegation, and a wallet

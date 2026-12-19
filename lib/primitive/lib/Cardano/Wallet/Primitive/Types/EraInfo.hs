@@ -33,8 +33,9 @@ import Prelude
 --
 -- Note: this type is not a practical way to tell what the current era is.
 --
--- It is expected that there is an order, @byron, shelley, allegra, mary@, by
--- which the @Maybe@ fields are filled in.
+-- It is expected that there is an order, @byron, shelley, allegra, mary,
+-- alonzo, babbage, conway, dijkstra@, by which the @Maybe@ fields are filled
+-- in.
 --
 -- It might be cumbersome to work with this type. /But/ we don't need to. A
 -- product of @Maybe@ is both what we can query from the node, and
@@ -46,16 +47,29 @@ data EraInfo info = EraInfo
     , mary :: Maybe info
     , alonzo :: Maybe info
     , babbage :: Maybe info
+    , conway :: Maybe info
+    , dijkstra :: Maybe info
     }
     deriving (Eq, Generic, Show, Functor)
 
 emptyEraInfo :: EraInfo info
-emptyEraInfo = EraInfo Nothing Nothing Nothing Nothing Nothing Nothing
+emptyEraInfo =
+    EraInfo Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
 
 instance NFData info => NFData (EraInfo info)
 
 instance Buildable (EraInfo EpochNo) where
-    build (EraInfo byron' shelley' allegra' mary' alonzo' babbage') =
+    build
+        ( EraInfo
+                byron'
+                shelley'
+                allegra'
+                mary'
+                alonzo'
+                babbage'
+                conway'
+                dijkstra'
+            ) =
         blockListF'
             "-"
             id
@@ -65,6 +79,8 @@ instance Buildable (EraInfo EpochNo) where
             , "mary" <> boundF mary'
             , "alonzo" <> boundF alonzo'
             , "babbage" <> boundF babbage'
+            , "conway" <> boundF conway'
+            , "dijkstra" <> boundF dijkstra'
             ]
       where
         boundF (Just e) = " from " <> build e

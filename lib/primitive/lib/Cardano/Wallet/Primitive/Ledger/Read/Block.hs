@@ -17,7 +17,10 @@ import Cardano.Wallet.Primitive.Ledger.Read.Block.Header
     ( primitiveBlockHeader
     )
 import Cardano.Wallet.Primitive.Ledger.Read.Tx
-    ( primitiveTx
+    ( getSubTransactions
+    , getSubTxCertificates
+    , primitiveSubTx
+    , primitiveTx
     )
 import Cardano.Wallet.Primitive.Ledger.Read.Tx.Features.Certificates
     ( getCertificates
@@ -62,13 +65,18 @@ primitiveBlock hg = do
         , pools
         )
 
+-- | The transactions of a block with their certificates, in the order in
+-- which the ledger applies them. The sub-transactions of a transaction come
+-- before it, as the ledger applies them first.
 getTxsAndCertificates
     :: IsEra era => Block era -> [(W.Tx, [W.Certificate])]
-getTxsAndCertificates block =
-    let txs = getEraTransactions block
-        ptxs = primitiveTx <$> txs
-        pcts = getCertificates . getEraCertificates <$> txs
-    in  zip ptxs pcts
+getTxsAndCertificates block = concatMap withSubTxs $ getEraTransactions block
+  where
+    withSubTxs tx =
+        [ (primitiveSubTx sub, getCertificates (getSubTxCertificates sub))
+        | sub <- getSubTransactions tx
+        ]
+            <> [(primitiveTx tx, getCertificates (getEraCertificates tx))]
 
 pickWalletCertificates
     :: [W.Certificate]

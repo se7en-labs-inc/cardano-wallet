@@ -55,6 +55,8 @@ spec = describe "Cardano.Read.Ledger.Tx.CBOR" $ do
             $ prop_roundtrip Txs.babbageTx
         it "conway tx"
             $ prop_roundtrip Txs.conwayTx
+        it "dijkstra tx"
+            $ prop_roundtrip Txs.dijkstraTx
 
     describe "TxCBOR depends on era" $ do
         it "may fail deserializing a Conway Tx binary as a Babbage Tx" $ do

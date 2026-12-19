@@ -1,9 +1,18 @@
 {
     "samples": [
         {
-            "node_era": "babbage",
+            "node_era": "shelley",
             "supported_recent_eras": [
-                "babbage"
+                "allegra",
+                "conway",
+                "dijkstra"
+            ]
+        },
+        {
+            "node_era": "mary",
+            "supported_recent_eras": [
+                "allegra",
+                "alonzo"
             ]
         },
         {
@@ -11,95 +20,63 @@
             "supported_recent_eras": []
         },
         {
-            "node_era": "byron",
+            "node_era": "conway",
             "supported_recent_eras": [
-                "conway",
                 "allegra",
                 "alonzo",
-                "alonzo",
-                "babbage",
                 "conway",
-                "alonzo"
+                "dijkstra"
             ]
         },
         {
-            "node_era": "allegra",
+            "node_era": "alonzo",
             "supported_recent_eras": [
-                "alonzo",
+                "shelley",
+                "allegra",
+                "mary",
                 "babbage"
-            ]
-        },
-        {
-            "node_era": "allegra",
-            "supported_recent_eras": [
-                "babbage",
-                "alonzo"
             ]
         },
         {
             "node_era": "shelley",
             "supported_recent_eras": [
-                "conway",
-                "shelley",
-                "shelley",
                 "byron",
-                "alonzo"
+                "shelley"
             ]
         },
         {
-            "node_era": "alonzo",
+            "node_era": "babbage",
             "supported_recent_eras": [
-                "alonzo",
-                "alonzo",
                 "shelley",
-                "byron",
-                "alonzo",
-                "byron",
+                "allegra",
                 "mary",
+                "alonzo",
                 "babbage",
+                "conway",
+                "dijkstra"
+            ]
+        },
+        {
+            "node_era": "conway",
+            "supported_recent_eras": [
+                "shelley",
+                "allegra",
+                "mary",
+                "dijkstra"
+            ]
+        },
+        {
+            "node_era": "shelley",
+            "supported_recent_eras": [
+                "allegra",
+                "mary",
                 "conway"
             ]
         },
         {
-            "node_era": "alonzo",
-            "supported_recent_eras": [
-                "allegra",
-                "byron",
-                "alonzo",
-                "alonzo",
-                "mary",
-                "mary",
-                "mary",
-                "shelley",
-                "allegra",
-                "babbage"
-            ]
-        },
-        {
-            "node_era": "alonzo",
-            "supported_recent_eras": [
-                "conway",
-                "byron",
-                "babbage",
-                "allegra"
-            ]
-        },
-        {
-            "node_era": "byron",
-            "supported_recent_eras": [
-                "allegra",
-                "babbage",
-                "byron",
-                "shelley",
-                "allegra",
-                "mary",
-                "allegra",
-                "babbage",
-                "byron",
-                "alonzo",
-                "allegra"
-            ]
+            "node_era": "allegra",
+            "supported_recent_eras": []
         }
     ],
-    "seed": -445804426
+    "seed": -302054443
 }

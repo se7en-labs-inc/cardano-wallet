@@ -240,6 +240,7 @@ test-suite test
     , cardano-addresses
     , cardano-api
     , cardano-crypto-class
+    , cardano-data
     , cardano-ledger-allegra
     , cardano-ledger-allegra:testlib
     , cardano-ledger-alonzo
@@ -257,6 +258,7 @@ test-suite test
     , cardano-slotting
     , cardano-strict-containers
     , cardano-wallet-primitive
+    , cardano-wallet-read
     , cardano-wallet-test-utils
     , cardano-wallet-tracing
     , containers
@@ -294,6 +296,7 @@ test-suite test
     Cardano.Wallet.Primitive.CollateralSpec
     Cardano.Wallet.Primitive.Ledger.ConvertSpec
     Cardano.Wallet.Primitive.Ledger.PraosProducerSpec
+    Cardano.Wallet.Primitive.Ledger.Read.TxSpec
     Cardano.Wallet.Primitive.Ledger.ShelleySpec
     Cardano.Wallet.Primitive.SlottingSpec
     Cardano.Wallet.Primitive.SyncProgressSpec

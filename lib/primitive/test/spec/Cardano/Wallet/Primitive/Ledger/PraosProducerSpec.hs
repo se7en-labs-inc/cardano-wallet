@@ -15,8 +15,13 @@ import Cardano.Crypto.DSIGN.Class
     ( DSIGNAlgorithm (..)
     , signedDSIGN
     )
+import Cardano.Api
+    ( AnyCardanoEra (..)
+    , CardanoEra (DijkstraEra)
+    )
 import Cardano.Crypto.Hash.Class
     ( Hash (..)
+    , hashToBytes
     )
 import Cardano.Crypto.KES.Class
     ( SignedKES (..)
@@ -48,6 +53,12 @@ import Cardano.Ledger.Block
     )
 import Cardano.Ledger.Core
     ( EraBlockBody (..)
+    )
+import Cardano.Ledger.Dijkstra.TxBody
+    ( DijkstraEraTxBody (..)
+    )
+import Cardano.Ledger.Hashes
+    ( extractHash
     )
 import Cardano.Ledger.Keys
     ( KeyRole (..)
@@ -82,6 +93,7 @@ import Cardano.Wallet.Primitive.Ledger.Shelley
     , getPraos2Producer
     , getPraosProducer
     , poolMonitoringStep
+    , toCardanoEra
     )
 import Data.IORef
     ( modifyIORef'
@@ -90,6 +102,16 @@ import Data.IORef
     )
 import Data.Maybe
     ( fromMaybe
+    )
+import Control.Lens
+    ( (&)
+    , (.~)
+    )
+import Data.Function
+    ( on
+    )
+import Data.List
+    ( nubBy
     )
 import Data.Maybe.Strict
     ( StrictMaybe (SNothing)
@@ -104,6 +126,8 @@ import Ouroboros.Consensus.Shelley.Ledger.Block
     ( ShelleyBlock (..)
     , ShelleyHash (..)
     )
+import Test.Cardano.Ledger.Core.Arbitrary
+    ()
 import Test.Hspec
     ( Spec
     , describe
@@ -131,10 +155,16 @@ import Prelude
 
 import qualified Cardano.Crypto.KES.Class as KES
 import qualified Cardano.Crypto.VRF.Class as VRF
+import qualified Cardano.Ledger.Core as L
+import qualified Cardano.Ledger.TxIn as L
 import qualified Cardano.Protocol.Leios.BlockHeader as Leios
+import qualified Cardano.Wallet.Primitive.Types.Block as W
 import qualified Cardano.Wallet.Primitive.Types.Hash as W
+import qualified Cardano.Wallet.Primitive.Types.Tx.Tx as W
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Short as SBS
+import qualified Data.OMap.Strict as OMap
+import qualified Data.Sequence.Strict as StrictSeq
 
 spec :: Spec
 spec =
@@ -157,6 +187,14 @@ spec =
                     "runs the production action once for a Dijkstra block, never for Byron"
                     $ property
                     $ prop_monitoringStep kesMaterial
+
+            describe "Dijkstra block" $ do
+                it "is in the Dijkstra era"
+                    $ property
+                    $ prop_dijkstraBlockEra kesMaterial
+                it "lists the sub-transactions of a transaction before it"
+                    $ property
+                    $ prop_subTransactionsFirst kesMaterial
 
 {-------------------------------------------------------------------------------
                                   Properties
@@ -320,9 +358,24 @@ praos2Block
     => KesMaterial
     -> HeaderBody StandardCrypto
     -> ShelleyBlock (Praos2 StandardCrypto) era
-praos2Block kes body =
+praos2Block kes body = praos2BlockWith kes body mkBasicBlockBody
+
+-- | A block body that holds the given transactions.
+blockBodyWith :: EraBlockBody era => [L.Tx L.TopTx era] -> BlockBody era
+blockBodyWith txs =
+    mkBasicBlockBody & txSeqBlockBodyL .~ StrictSeq.fromList txs
+
+-- | 'praos2Block' with the given block body.
+praos2BlockWith
+    :: forall era
+     . EraBlockBody era
+    => KesMaterial
+    -> HeaderBody StandardCrypto
+    -> BlockBody era
+    -> ShelleyBlock (Praos2 StandardCrypto) era
+praos2BlockWith kes body txsBody =
     ShelleyBlock
-        (Block (Leios.Header leiosBody leiosSig) mkBasicBlockBody)
+        (Block (Leios.Header leiosBody leiosSig) txsBody)
         (ShelleyHash (UnsafeHash (SBS.toShort (BS.replicate 32 5))))
   where
     SignedKES sig = kesSignatureOf kes
@@ -371,6 +424,48 @@ prop_monitoringStep kes =
                 , fmap snd runs === [getPraos2Producer sh]
                 , fmap fst runs === [expectedView]
                 ]
+
+-- | A Dijkstra block is in the Dijkstra era. The chain follower asks this of
+-- every block it rolls forward to.
+prop_dijkstraBlockEra :: KesMaterial -> Property
+prop_dijkstraBlockEra kes =
+    forAll (genHeaderBody kes) $ \body ->
+        toCardanoEra
+            ( BlockDijkstra
+                (praos2Block kes body :: ShelleyBlock (Praos2 StandardCrypto) DijkstraEra)
+            )
+            === AnyCardanoEra DijkstraEra
+
+-- | The wallet view of a Dijkstra block lists the sub-transactions of a
+-- transaction, in their order, before the transaction itself: the order in
+-- which the ledger applies them.
+prop_subTransactionsFirst :: KesMaterial -> Property
+prop_subTransactionsFirst kes =
+    forAll (genHeaderBody kes) $ \body ->
+        forAll (vectorOf 3 arbitrary) $ \inputSets ->
+            let subs =
+                    [ L.mkBasicTx (L.mkBasicTxBody & L.inputsTxBodyL .~ ins)
+                    | ins <- inputSets
+                    ]
+                top =
+                    L.mkBasicTx
+                        ( L.mkBasicTxBody
+                            & subTransactionsTxBodyL .~ OMap.fromFoldable subs
+                        )
+                blk =
+                    BlockDijkstra
+                        ( praos2BlockWith kes body (blockBodyWith [top])
+                            :: ShelleyBlock (Praos2 StandardCrypto) DijkstraEra
+                        )
+                (walletBlock, _) = fromCardanoBlock (W.Hash (BS.replicate 32 7)) blk
+                walletTxId :: L.TxId -> W.Hash "Tx"
+                walletTxId (L.TxId h) = W.Hash (hashToBytes (extractHash h))
+                expected =
+                    walletTxId
+                        <$> ( (L.txIdTx <$> nubBy ((==) `on` L.txIdTx) subs)
+                                <> [L.txIdTx top]
+                            )
+            in  (W.txId <$> W.transactions walletBlock) === expected
 
 {-------------------------------------------------------------------------------
                             KES fixture (IO, once)

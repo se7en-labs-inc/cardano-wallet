@@ -656,6 +656,7 @@ import Test.QuickCheck
     , arbitrarySizedBoundedIntegral
     , choose
     , chooseInt
+    , conjoin
     , counterexample
     , elements
     , forAll
@@ -720,6 +721,7 @@ import qualified Cardano.Wallet.Api.Types as Api
 import qualified Cardano.Wallet.Api.Types.Amount as ApiAmount
 import qualified Cardano.Wallet.Api.Types.Era as ApiEra
     ( fromAnyCardanoEra
+    , fromReadEra
     , toAnyCardanoEra
     )
 import qualified Cardano.Wallet.Api.Types.WalletAssets as ApiWalletAssets
@@ -901,6 +903,15 @@ spec = do
     it "Round trip between types `ApiEra` and `AnyCardanoEra`"
         $ property
         $ \era -> ApiEra.fromAnyCardanoEra (ApiEra.toAnyCardanoEra era) === era
+
+    it "Dijkstra era is \"dijkstra\" in the API"
+        $ conjoin
+            [ ApiEra.fromReadEra (Read.EraValue Read.Dijkstra) === ApiDijkstra
+            , ApiEra.fromAnyCardanoEra (Cardano.AnyCardanoEra Cardano.DijkstraEra)
+                === ApiDijkstra
+            , Aeson.toJSON ApiDijkstra === Aeson.String "dijkstra"
+            , Aeson.fromJSON (Aeson.String "dijkstra") === Aeson.Success ApiDijkstra
+            ]
 
     describe "ToText-FromText Roundtrip" $ do
         textRoundtrip $ Proxy @Iso8601Time

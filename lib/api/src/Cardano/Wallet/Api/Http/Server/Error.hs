@@ -639,8 +639,10 @@ instance IsServerError ErrWriteTxEra where
                     , supportedRecentEras = ApiEra.allRecentEras
                     }
             eraNameToApiEra :: String -> ApiEra.ApiEra
-            eraNameToApiEra "Dijkstra" = ApiEra.ApiConway
-            eraNameToApiEra _ = ApiEra.ApiConway
+            eraNameToApiEra "Dijkstra" = ApiEra.ApiDijkstra
+            eraNameToApiEra x =
+                error
+                    $ "eraNameToApiEra: unknown era " <> x
         ErrPartialTxNotInNodeEra nodeEra ->
             apiError err403 TxNotInNodeEra
                 $ T.unwords

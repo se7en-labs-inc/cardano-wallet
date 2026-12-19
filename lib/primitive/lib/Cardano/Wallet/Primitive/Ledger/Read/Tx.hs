@@ -2,15 +2,29 @@
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- |
 -- Copyright: © 2020 IOHK
 -- License: Apache-2.0
 module Cardano.Wallet.Primitive.Ledger.Read.Tx
     ( primitiveTx
+    , SubTx
+    , getSubTransactions
+    , primitiveSubTx
+    , getSubTxCertificates
     )
 where
 
+import Cardano.Ledger.Address
+    ( unWithdrawals
+    )
+import Cardano.Ledger.Dijkstra.TxBody
+    ( DijkstraEraTxBody (..)
+    )
+import Cardano.Read.Ledger.Tx.Certificates
+    ( Certificates (..)
+    )
 import Cardano.Read.Ledger.Tx.CollateralInputs
     ( getEraCollateralInputs
     )
@@ -21,22 +35,27 @@ import Cardano.Read.Ledger.Tx.Fee
     ( getEraFee
     )
 import Cardano.Read.Ledger.Tx.Hash
-    ( getEraTxHash
+    ( fromShelleyTxId
+    , getEraTxHash
     )
 import Cardano.Read.Ledger.Tx.Inputs
-    ( getEraInputs
+    ( Inputs (..)
+    , getEraInputs
     )
 import Cardano.Read.Ledger.Tx.Metadata
-    ( getEraMetadata
+    ( Metadata (..)
+    , getEraMetadata
     )
 import Cardano.Read.Ledger.Tx.Outputs
-    ( getEraOutputs
+    ( Outputs (..)
+    , getEraOutputs
     )
 import Cardano.Read.Ledger.Tx.ScriptValidity
     ( getEraScriptValidity
     )
 import Cardano.Read.Ledger.Tx.Withdrawals
-    ( getEraWithdrawals
+    ( Withdrawals (..)
+    , getEraWithdrawals
     )
 import Cardano.Wallet.Primitive.Ledger.Read.Tx.Features.CollateralInputs
     ( getCollateralInputs
@@ -63,18 +82,26 @@ import Cardano.Wallet.Primitive.Ledger.Read.Tx.Features.Withdrawals
     ( getWithdrawals
     )
 import Cardano.Wallet.Read
-    ( EraValue (..)
+    ( Dijkstra
+    , Era (..)
+    , EraValue (..)
     , IsEra (..)
     , Tx (..)
     )
 import Cardano.Wallet.Read.Tx.CBOR
     ( renderTxToCBOR
     )
+import Control.Lens
+    ( (^.)
+    )
 import Data.Foldable
     ( fold
+    , toList
     )
 import Prelude
 
+import qualified Cardano.Ledger.Core as Ledger
+import qualified Cardano.Wallet.Primitive.Types.Coin as W
 import qualified Cardano.Wallet.Primitive.Types.Hash as W
 import qualified Cardano.Wallet.Primitive.Types.Tx as W
 
@@ -97,3 +124,69 @@ primitiveTx = do
     metadata <- getMetadata . getEraMetadata
     scriptValidity <- getScriptValidity . getEraScriptValidity
     pure $ W.Tx{..}
+
+-- | A sub-transaction of a Dijkstra top-level transaction.
+type SubTx = Ledger.Tx Ledger.SubTx Dijkstra
+
+-- | The sub-transactions of a top-level transaction that the ledger applies,
+-- in the order in which it applies them.
+--
+-- Only a Dijkstra transaction carries sub-transactions. The ledger applies
+-- them one after the other, before the top-level transaction, and only when
+-- the top-level transaction is phase-2 valid. When it is not, the ledger
+-- takes the collateral of the top-level transaction and applies none of its
+-- sub-transactions, so none are returned.
+getSubTransactions
+    :: forall era
+     . IsEra era
+    => Tx era
+    -> [SubTx]
+getSubTransactions = case theEra @era of
+    Byron -> none
+    Shelley -> none
+    Allegra -> none
+    Mary -> none
+    Alonzo -> none
+    Babbage -> none
+    Conway -> none
+    Dijkstra -> \tx@(Tx ledgerTx) ->
+        case getScriptValidity (getEraScriptValidity tx) of
+            Just W.TxScriptInvalid -> []
+            _ -> toList $ ledgerTx ^. Ledger.bodyTxL . subTransactionsTxBodyL
+  where
+    none = const []
+
+-- | Compute a wallet primitive 'W.Tx' from a sub-transaction.
+--
+-- A sub-transaction has no fee, no collateral and no validity flag of its
+-- own: the top-level transaction pays the fee for itself and for all of its
+-- sub-transactions, and its validity flag decides whether they apply (see
+-- 'getSubTransactions'). The result therefore has a fee of zero, no
+-- collateral, and is valid. It has no CBOR either, because a 'W.TxCBOR'
+-- holds a top-level transaction, which a sub-transaction does not decode as.
+primitiveSubTx :: SubTx -> W.Tx
+primitiveSubTx tx = W.Tx{..}
+  where
+    body = tx ^. Ledger.bodyTxL
+    txId = W.Hash $ fromShelleyTxId $ Ledger.txIdTx tx
+    txCBOR = Nothing
+    fee = Just (W.Coin 0)
+    resolvedInputs =
+        (,Nothing)
+            <$> getInputs (Inputs @Dijkstra $ body ^. Ledger.inputsTxBodyL)
+    resolvedCollateralInputs = []
+    outputs = getOutputs (Outputs @Dijkstra $ body ^. Ledger.outputsTxBodyL)
+    collateralOutput = Nothing
+    withdrawals =
+        fold
+            $ getWithdrawals
+            $ Withdrawals @Dijkstra
+            $ unWithdrawals
+            $ body ^. Ledger.withdrawalsTxBodyL
+    metadata = getMetadata (Metadata @Dijkstra $ tx ^. Ledger.auxDataTxL)
+    scriptValidity = Just W.TxScriptValid
+
+-- | The certificates of a sub-transaction.
+getSubTxCertificates :: SubTx -> Certificates Dijkstra
+getSubTxCertificates tx =
+    Certificates $ tx ^. Ledger.bodyTxL . Ledger.certsTxBodyL

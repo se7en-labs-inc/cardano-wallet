@@ -62,6 +62,9 @@ import Ouroboros.Consensus.HardFork.Combinator.AcrossEras
 import Ouroboros.Consensus.Protocol.Praos
     ( Praos
     )
+import Ouroboros.Consensus.Protocol.Praos2
+    ( Praos2
+    )
 import Ouroboros.Consensus.Protocol.TPraos
     ( TPraos
     )
@@ -119,7 +122,7 @@ onAnyEra'
         (f Babbage)
     -> LSQ (Shelley.ShelleyBlock (Praos StandardCrypto) Conway) m (f Conway)
     -> LSQ
-        (Shelley.ShelleyBlock (Praos StandardCrypto) Dijkstra)
+        (Shelley.ShelleyBlock (Praos2 StandardCrypto) Dijkstra)
         m
         (f Dijkstra)
     -> LSQ (CardanoBlock StandardCrypto) m (Read.EraValue f)
@@ -151,7 +154,7 @@ onAnyEra
     -> LSQ (Shelley.ShelleyBlock (TPraos StandardCrypto) AlonzoEra) m a
     -> LSQ (Shelley.ShelleyBlock (Praos StandardCrypto) BabbageEra) m a
     -> LSQ (Shelley.ShelleyBlock (Praos StandardCrypto) ConwayEra) m a
-    -> LSQ (Shelley.ShelleyBlock (Praos StandardCrypto) DijkstraEra) m a
+    -> LSQ (Shelley.ShelleyBlock (Praos2 StandardCrypto) DijkstraEra) m a
     -> LSQ (CardanoBlock StandardCrypto) m a
 onAnyEra onByron onShelley onAllegra onMary onAlonzo onBabbage onConway onDijkstra =
     currentEra >>= \case

@@ -25,6 +25,7 @@ module Cardano.Wallet.Primitive.Ledger.Shelley
     ( CardanoBlock
     , StandardCrypto
     , Praos
+    , Praos2
     , ShelleyBlock
     , ShelleyEra
 
@@ -81,6 +82,7 @@ module Cardano.Wallet.Primitive.Ledger.Shelley
     , optimumNumberOfPools
     , getProducer
     , getPraosProducer
+    , getPraos2Producer
     , cardanoBlockProducer
     , blockPoolProduction
     , poolMonitoringStep
@@ -139,6 +141,9 @@ import Cardano.Ledger.Api
     , ppPricesL
     , ppTxFeeFixedL
     , ppTxFeePerByteL
+    )
+import Cardano.Ledger.Api.State.Query
+    ( QueryResultNonMyopicMemberRewards (..)
     )
 import Cardano.Ledger.BaseTypes
     ( strictMaybeToMaybe
@@ -280,6 +285,9 @@ import Ouroboros.Consensus.HardFork.History.Summary
 import Ouroboros.Consensus.Protocol.Praos
     ( Praos
     )
+import Ouroboros.Consensus.Protocol.Praos2
+    ( Praos2
+    )
 import Ouroboros.Consensus.Shelley.Eras
     ( StandardCrypto
     )
@@ -309,6 +317,7 @@ import qualified Cardano.Ledger.Dijkstra as Ledger.Dijkstra
 import qualified Cardano.Ledger.Shelley.API as SL
 import qualified Cardano.Ledger.Shelley.API as SLAPI
 import qualified Cardano.Ledger.State as Ledger
+import qualified Cardano.Protocol.Leios.BlockHeader as Leios
 import qualified Cardano.Protocol.Praos.BlockHeader as Consensus
 import qualified Cardano.Protocol.TPraos.BlockHeader as SL
 import qualified Cardano.Slotting.Slot as Slotting
@@ -358,8 +367,8 @@ import qualified Data.Set as Set
 import qualified GHC.IsList as GHC
 import qualified GHC.IsList as IsList
 import qualified Ouroboros.Consensus.Protocol.Praos as Consensus
+import qualified Ouroboros.Consensus.Protocol.Praos2 as Consensus
 import qualified Ouroboros.Consensus.Protocol.TPraos as Consensus
-import qualified Ouroboros.Consensus.Shelley.Ledger as O
 import qualified Ouroboros.Network.Block as O
 
 --------------------------------------------------------------------------------
@@ -414,13 +423,20 @@ getProducer
 getProducer (ShelleyBlock (SL.Block (SL.BHeader header _) _) _) =
     fromPoolKeyHash $ SL.hashKey (SL.bheaderVk header)
 
--- | The stake pool that produced a Shelley-based (Praos) block. Every era
--- from Babbage onwards signs blocks the same way, so the accessor is stated
--- once over the era.
+-- | The stake pool that produced a Shelley-based (Praos) block. Babbage and
+-- Conway sign blocks the same way, so the accessor is stated once over the
+-- era.
 getPraosProducer
     :: ShelleyBlock (Consensus.Praos StandardCrypto) era -> PoolId
 getPraosProducer (ShelleyBlock (SL.Block (Consensus.Header header _) _) _) =
     fromPoolKeyHash $ SL.hashKey (Consensus.hbVk header)
+
+-- | The stake pool that produced a Praos2 block (Dijkstra onwards). The Leios
+-- header body names its issuer in the same field as the Praos one.
+getPraos2Producer
+    :: ShelleyBlock (Consensus.Praos2 StandardCrypto) era -> PoolId
+getPraos2Producer (ShelleyBlock (SL.Block (Leios.Header header _) _) _) =
+    fromPoolKeyHash $ SL.hashKey (Leios.hbVk header)
 
 -- | The stake pool that produced a 'CardanoBlock', for every era with block
 -- production. Byron blocks carry no producer.
@@ -433,7 +449,7 @@ cardanoBlockProducer = \case
     BlockAlonzo blk -> Just (getProducer blk)
     BlockBabbage blk -> Just (getPraosProducer blk)
     BlockConway blk -> Just (getPraosProducer blk)
-    BlockDijkstra blk -> Just (getPraosProducer blk)
+    BlockDijkstra blk -> Just (getPraos2Producer blk)
 
 -- | The per-block work of the pool-monitoring loop as pure data: the block's
 -- wallet view with its pool certificates, paired with the producing pool, if
@@ -843,12 +859,12 @@ fromPoolDistr =
 
 -- NOTE: This function disregards results that are using staking keys
 fromNonMyopicMemberRewards
-    :: O.NonMyopicMemberRewards
+    :: QueryResultNonMyopicMemberRewards
     -> Map (Either W.Coin W.RewardAccount) (Map PoolId W.Coin)
 fromNonMyopicMemberRewards =
     Map.map (Map.map toWalletCoin . Map.mapKeys fromPoolId)
         . Map.mapKeys (bimap Ledger.toWalletCoin fromStakeCredential)
-        . O.unNonMyopicMemberRewards
+        . unNonMyopicMemberRewards
 
 optimumNumberOfPools
     :: (HasCallStack, Ledger.EraPParams era) => Ledger.PParams era -> Int

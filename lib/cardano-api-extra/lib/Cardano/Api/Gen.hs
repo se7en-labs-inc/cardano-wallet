@@ -133,7 +133,7 @@ import Cardano.Api
     , AnyScriptWitness (..)
     , AsType (..)
     , AssetId (..)
-    , AssetName (..)
+    , AssetName
     , BabbageEra
     , BuildTx
     , BuildTxWith (BuildTxWith)
@@ -251,6 +251,7 @@ import Cardano.Api
     , makeShelleyKeyWitness
     , makeSignedTransaction
     , makeStakeAddress
+    , mkAssetName
     , mkTxProposalProcedures
     , mkTxVotingProcedures
     , scriptLanguageSupportedInEra
@@ -749,14 +750,20 @@ genAssetName :: Gen AssetName
 genAssetName =
     frequency
         -- mostly from a small number of choices, so we get plenty of repetition
-        [ (9, elements $ UnsafeAssetName <$> ["", "a", "b", "c"])
+        [ (9, elements $ unsafeAssetName <$> ["", "a", "b", "c"])
         ,
             ( 1
-            , UnsafeAssetName . fromString <$> (scale (min 32) (listOf genAlphaNum))
+            , unsafeAssetName . fromString <$> (scale (min 32) (listOf genAlphaNum))
             )
-        , (1, UnsafeAssetName . fromString <$> (vectorOf 1 genAlphaNum))
-        , (1, UnsafeAssetName . fromString <$> (vectorOf 32 genAlphaNum))
+        , (1, unsafeAssetName . fromString <$> (vectorOf 1 genAlphaNum))
+        , (1, unsafeAssetName . fromString <$> (vectorOf 32 genAlphaNum))
         ]
+  where
+    -- Every name generated above is at most 32 bytes long.
+    unsafeAssetName :: ByteString -> AssetName
+    unsafeAssetName =
+        fromMaybe (error "genAssetName: asset name exceeds 32 bytes")
+            . mkAssetName
 
 genAlphaNum :: Gen Char
 genAlphaNum =

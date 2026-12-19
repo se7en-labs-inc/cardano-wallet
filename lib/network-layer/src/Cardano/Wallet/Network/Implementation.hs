@@ -55,6 +55,9 @@ import Cardano.Launcher.Node
 import Cardano.Ledger.Core
     ( txIdTx
     )
+import Cardano.Ledger.MempoolTx.Internal
+    ( MempoolTx (UnsafeMkMempoolTx)
+    )
 import Cardano.Network.NodeToClient
     ( ConnectionId (..)
     , Handshake
@@ -780,11 +783,11 @@ consensusGenTxFromTxRecent (Read.Tx tx) = case Read.theEra @era of
     Read.Babbage ->
         Right
             $ Consensus.GenTxBabbage
-            $ Consensus.ShelleyTx (txIdTx tx) tx
+            $ Consensus.ShelleyTx (txIdTx tx) (UnsafeMkMempoolTx tx)
     Read.Conway ->
         Right
             $ Consensus.GenTxConway
-            $ Consensus.ShelleyTx (txIdTx tx) tx
+            $ Consensus.ShelleyTx (txIdTx tx) (UnsafeMkMempoolTx tx)
     era -> Left $ ErrPostTxEraUnsupported (Read.EraValue era)
 
 {-------------------------------------------------------------------------------
@@ -1355,7 +1358,9 @@ handleMuxError tr muxErr = do
         SDUDecodeError _ -> pure DontRetry
         IngressQueueOverRun _ _ -> pure DontRetry
         InitiatorOnly _ -> pure DontRetry
+        UnexpectedIngress _ _ -> pure DontRetry
         Shutdown _ _ -> pure DontRetry -- fixme: #2212 consider cases
+        MiniProtocolAsyncException{} -> pure DontRetry
         IOException e _ -> handleIOException (ReasonException >$< tr) e
         BearerClosed _ -> pure ConsultPolicy
         -- MuxSDU*Timeout errors arise because the bandwidth of the
@@ -1481,10 +1486,12 @@ instance HasSeverityAnnotation ConnectionStatusLog where
                     SDUDecodeError _ -> Debug
                     IngressQueueOverRun _ _ -> Debug
                     InitiatorOnly _ -> Debug
+                    UnexpectedIngress _ _ -> Debug
                     IOException _ _ -> Debug
                     SDUReadTimeout -> Debug
                     SDUWriteTimeout -> Debug
                     Shutdown _ _ -> Debug
+                    MiniProtocolAsyncException{} -> Debug
                     BearerClosed _ -> Warning
 
 data Client

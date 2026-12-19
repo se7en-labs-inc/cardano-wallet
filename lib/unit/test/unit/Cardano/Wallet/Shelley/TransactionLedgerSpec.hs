@@ -137,6 +137,9 @@ import Cardano.Ledger.Core
     , metadataTxAuxDataL
     , mkBasicTxAuxData
     )
+import Cardano.Ledger.MempoolTx.Internal
+    ( MempoolTx (UnsafeMkMempoolTx)
+    )
 import Cardano.Mnemonic
     ( SomeMnemonic (SomeMnemonic)
     )
@@ -2400,7 +2403,8 @@ binaryCalculationsSpec' era = describe ("calculateBinary - " +|| era ||+ "") $ d
     calculateBinary net utxo outs chgs pairs =
         hex
             $ BL.toStrict
-            $ serialize (eraProtVerLow @Write.Conway) ledgerTx
+            $ serialize (eraProtVerLow @Write.Conway)
+            $ UnsafeMkMempoolTx ledgerTx
       where
         ledgerTx =
             baseTx

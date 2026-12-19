@@ -28,6 +28,9 @@ import Cardano.Read.Ledger.Eras
 import Control.Monad.Trans.State.Strict
     ( evalStateT
     )
+import Data.MemPack.Buffer
+    ( byteArrayToShortByteString
+    )
 import Prelude
 
 import Cardano.Ledger.Address qualified as SH
@@ -40,7 +43,7 @@ import Data.ByteString.Short qualified as SBS
 type CompactAddr = SH.CompactAddr
 
 toShortByteString :: CompactAddr -> SBS.ShortByteString
-toShortByteString = SH.unCompactAddr
+toShortByteString = byteArrayToShortByteString . SH.unCompactAddr
 
 fromShortByteString :: SBS.ShortByteString -> Maybe CompactAddr
 fromShortByteString sbs =

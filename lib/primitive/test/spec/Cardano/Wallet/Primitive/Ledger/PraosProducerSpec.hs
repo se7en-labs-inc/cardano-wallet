@@ -38,11 +38,13 @@ import Cardano.Ledger.BaseTypes
     ( BlockNo (..)
     , ProtVer (..)
     , SlotNo (..)
+    , getVersion
     , mkNonceFromNumber
     , mkVersion
     )
 import Cardano.Ledger.Block
     ( Block (..)
+    , BlockHeaderVersionInfo (..)
     )
 import Cardano.Ledger.Core
     ( EraBlockBody (..)
@@ -74,8 +76,10 @@ import Cardano.Wallet.Primitive.Ledger.Read.Block
     )
 import Cardano.Wallet.Primitive.Ledger.Shelley
     ( Praos
+    , Praos2
     , StandardCrypto
     , cardanoBlockProducer
+    , getPraos2Producer
     , getPraosProducer
     , poolMonitoringStep
     )
@@ -86,6 +90,12 @@ import Data.IORef
     )
 import Data.Maybe
     ( fromMaybe
+    )
+import Data.Maybe.Strict
+    ( StrictMaybe (SNothing)
+    )
+import Data.Proxy
+    ( Proxy (..)
     )
 import Ouroboros.Consensus.Cardano.Block
     ( HardForkBlock (BlockBabbage, BlockConway, BlockDijkstra)
@@ -121,6 +131,7 @@ import Prelude
 
 import qualified Cardano.Crypto.KES.Class as KES
 import qualified Cardano.Crypto.VRF.Class as VRF
+import qualified Cardano.Protocol.Leios.BlockHeader as Leios
 import qualified Cardano.Wallet.Primitive.Types.Hash as W
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Short as SBS
@@ -180,13 +191,15 @@ prop_blockDispatch kes =
                         in  cardanoBlockProducer blk === Just (getPraosProducer sh)
                     TagDijkstra ->
                         let sh =
-                                praosBlock kes body :: ShelleyBlock (Praos StandardCrypto) DijkstraEra
+                                praos2Block kes body :: ShelleyBlock (Praos2 StandardCrypto) DijkstraEra
                             blk = BlockDijkstra sh
-                        in  cardanoBlockProducer blk === Just (getPraosProducer sh)
+                        in  cardanoBlockProducer blk === Just (getPraos2Producer sh)
 
--- | One Praos header, evaluated at three eras, is one pool id. The accessor
--- is era-polymorphic, so this binds the agreement the ticket requires: if
--- per-era copies ever return, one of them diverging fails this property.
+-- | One header body, evaluated at three eras, is one pool id. The Praos
+-- accessor is era-polymorphic over Babbage and Conway, and Dijkstra carries
+-- the same body in a Leios header, so this binds the agreement the ticket
+-- requires: if per-era copies ever return, one of them diverging fails this
+-- property.
 prop_accessorsAgree :: KesMaterial -> Property
 prop_accessorsAgree kes =
     forAll (genHeaderBody kes) $ \body ->
@@ -198,12 +211,12 @@ prop_accessorsAgree kes =
                     (praosBlock kes body :: ShelleyBlock (Praos StandardCrypto) BabbageEra)
                     === getPraosProducer
                         (praosBlock kes body :: ShelleyBlock (Praos StandardCrypto) ConwayEra)
-                , getPraosProducer
-                    (praosBlock kes body :: ShelleyBlock (Praos StandardCrypto) DijkstraEra)
+                , getPraos2Producer
+                    (praos2Block kes body :: ShelleyBlock (Praos2 StandardCrypto) DijkstraEra)
                     === getPraosProducer
                         (praosBlock kes body :: ShelleyBlock (Praos StandardCrypto) BabbageEra)
-                , getPraosProducer
-                    (praosBlock kes body :: ShelleyBlock (Praos StandardCrypto) DijkstraEra)
+                , getPraos2Producer
+                    (praos2Block kes body :: ShelleyBlock (Praos2 StandardCrypto) DijkstraEra)
                     === getPraosProducer
                         (praosBlock kes body :: ShelleyBlock (Praos StandardCrypto) ConwayEra)
                 ]
@@ -296,6 +309,43 @@ praosBlock kes body =
         (Block (Header body (kesSignatureOf kes)) mkBasicBlockBody)
         (ShelleyHash (UnsafeHash (SBS.toShort (BS.replicate 32 5))))
 
+-- | A Praos2 block at the demanded era whose Leios header carries the fields
+-- of the given Praos header body. The protocol version becomes the version
+-- information, and the block announces no Leios certificate and no endorser
+-- block references. The KES signature is the Praos one, reused unchanged: it
+-- is never verified, and the producer accessor reads only the issuer key.
+praos2Block
+    :: forall era
+     . EraBlockBody era
+    => KesMaterial
+    -> HeaderBody StandardCrypto
+    -> ShelleyBlock (Praos2 StandardCrypto) era
+praos2Block kes body =
+    ShelleyBlock
+        (Block (Leios.Header leiosBody leiosSig) mkBasicBlockBody)
+        (ShelleyHash (UnsafeHash (SBS.toShort (BS.replicate 32 5))))
+  where
+    SignedKES sig = kesSignatureOf kes
+    leiosSig = SignedKES sig
+    ProtVer major minor = hbProtVer body
+    leiosBody =
+        Leios.mkHeaderBody (Proxy :: Proxy era)
+            $ Leios.HeaderBodyRaw
+                { Leios.hbrBlockNo = hbBlockNo body
+                , Leios.hbrSlotNo = hbSlotNo body
+                , Leios.hbrPrev = hbPrev body
+                , Leios.hbrVk = hbVk body
+                , Leios.hbrVrfVk = hbVrfVk body
+                , Leios.hbrVrfRes = hbVrfRes body
+                , Leios.hbrBodySize = hbBodySize body
+                , Leios.hbrBodyHash = hbBodyHash body
+                , Leios.hbrOCert = hbOCert body
+                , Leios.hbrVersionInfo =
+                    BlockHeaderVersionInfo (getVersion major) (fromIntegral minor)
+                , Leios.hbrBlockBodyContainsLeiosCert = False
+                , Leios.hbrEbReferencesAnnouncement = SNothing
+                }
+
 -- | The site-17 arm: the monitoring step runs the production action exactly
 -- once for a Dijkstra block, with the pool the accessor names and the block's
 -- wallet view, and never for a Byron block. A point mutant restoring 'error'
@@ -304,7 +354,7 @@ prop_monitoringStep :: KesMaterial -> Property
 prop_monitoringStep kes =
     forAll (genHeaderBody kes) $ \body -> ioProperty $ do
         let sh =
-                praosBlock kes body :: ShelleyBlock (Praos StandardCrypto) DijkstraEra
+                praos2Block kes body :: ShelleyBlock (Praos2 StandardCrypto) DijkstraEra
             gp = W.Hash (BS.replicate 32 7)
             blkD = BlockDijkstra sh
             expectedView = fromCardanoBlock gp blkD
@@ -318,7 +368,7 @@ prop_monitoringStep kes =
         pure
             $ conjoin
                 [ length runs === 1
-                , fmap snd runs === [getPraosProducer sh]
+                , fmap snd runs === [getPraos2Producer sh]
                 , fmap fst runs === [expectedView]
                 ]
 

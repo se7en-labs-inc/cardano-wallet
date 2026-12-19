@@ -142,6 +142,7 @@ library
     , fmt
     , generics-sop
     , lens
+    , mempack
     , nothunks
     , operational
     , QuickCheck

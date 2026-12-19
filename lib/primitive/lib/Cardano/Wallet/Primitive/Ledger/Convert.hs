@@ -117,8 +117,7 @@ import Cardano.Wallet.Primitive.Types.UTxO
     ( UTxO (..)
     )
 import Data.ByteString.Short
-    ( fromShort
-    , toShort
+    ( toShort
     )
 import Data.Foldable
     ( toList
@@ -138,6 +137,9 @@ import Data.IntCast
     )
 import Data.Maybe
     ( fromMaybe
+    )
+import Data.MemPack.Buffer
+    ( byteArrayFromShortByteString
     )
 import Fmt
     ( pretty
@@ -285,12 +287,21 @@ instance Convert AssetName Ledger.AssetName where
     toWallet = toWalletAssetName
 
 toLedgerAssetName :: AssetName -> Ledger.AssetName
-toLedgerAssetName (UnsafeAssetName bytes) =
-    Ledger.AssetName $ toShort bytes
+toLedgerAssetName a@(UnsafeAssetName bytes) =
+    case Ledger.mkAssetName (byteArrayFromShortByteString (toShort bytes)) of
+        Just name ->
+            name
+        Nothing ->
+            error
+                $ unwords
+                    [ "Ledger.toLedgerAssetName"
+                    , "Asset name exceeds 32 bytes:"
+                    , show a
+                    ]
 
 toWalletAssetName :: Ledger.AssetName -> AssetName
-toWalletAssetName (Ledger.AssetName bytes) =
-    UnsafeAssetName $ fromShort bytes
+toWalletAssetName =
+    UnsafeAssetName . Ledger.assetNameToByteString
 
 --------------------------------------------------------------------------------
 -- Conversions for 'TokenPolicyId'

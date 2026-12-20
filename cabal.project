@@ -288,6 +288,14 @@ constraints:
   -- With the cardano-node 11.3 pin set this resolves to tls-2.4.6.
   , tls >= 2.2
 
+  -- Keep ip current. bytebuild and bytesmith, which ip 1.7.8 depends on,
+  -- require wide-word < 0.2. With wide-word 0.2.0.0 visible at the Hackage
+  -- index-state above and no lower bound on ip, the solver took
+  -- wide-word 0.2.0.0 and fell back to ip-0.6.0, which does not compile
+  -- against text 2 or bytestring 0.12. The floor makes the solver keep
+  -- wide-word below 0.2 instead.
+  , ip >= 1.7
+
 -- Related to: https://github.com/haskell/cabal/issues/8554
 if impl(ghc == 8.10.7)
   constraints: process == 1.6.13.2

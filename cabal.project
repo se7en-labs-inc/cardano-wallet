@@ -124,9 +124,9 @@ source-repository-package
 
 source-repository-package
   type: git
-  location: https://github.com/cardano-foundation/cardano-ledger-read
-  tag: 357b323fcb326f1f3c799ffcd5d0aa471d1175d4
-  --sha256: 1lr8ddpqpnjzagkpyiyx2s8wjg8xkwqa8ia4z7ssqk5pzv5m5qdi
+  location: https://github.com/se7en-labs-inc/cardano-ledger-read
+  tag: dcb48dd960618e600b33b2f30fcae0ef3c8a69e8
+  --sha256: 0s32s8igqvq2a8s7p5g1y1adsfj356irrbqj1xm3jagb2rh649kh
 
 -- END cardano-ledger-read
 --------------------------------------------------------------------------------
@@ -136,9 +136,9 @@ source-repository-package
 
 source-repository-package
   type: git
-  location: https://github.com/cardano-foundation/cardano-balance-transaction
-  tag: bac38f1df8bab9c898d4b42ea1a9540b99506494
-  --sha256: 1cjwffzvj063jmcavmsy0ll2wpkysylipy2arwwck4h3pd0qi9zn
+  location: https://github.com/se7en-labs-inc/cardano-balance-transaction
+  tag: 9737067c2d82d6b339ecfa995bc031a2c67624f3
+  --sha256: 1lm2l3ryn46vyc9zhijwfahyajc0y269sm87q1y42ii8285cck1n
 
 -- END cardano-balance-tx
 --------------------------------------------------------------------------------

@@ -154,6 +154,8 @@ import Cardano.Wallet.Api.Types
     , ApiDeregisterPool (..)
     , ApiEncryptMetadata (..)
     , ApiEncryptMetadataMethod (..)
+    , ApiEraBuild (..)
+    , ApiEraBuilds (..)
     , ApiEraInfo (..)
     , ApiExternalCertificate (..)
     , ApiExternalInput (..)
@@ -221,10 +223,12 @@ import Cardano.Wallet.Api.Types
     , ApiWallet (..)
     , ApiWalletAssetsBalance (..)
     , ApiWalletBalance (..)
+    , ApiWalletCapabilities (..)
     , ApiWalletDelegation (..)
     , ApiWalletDelegationNext (..)
     , ApiWalletDelegationStatus (..)
     , ApiWalletDiscovery (..)
+    , ApiWalletFeatures (..)
     , ApiWalletInput (..)
     , ApiWalletLedgerVote (..)
     , ApiWalletMigrationBalance (..)
@@ -2120,6 +2124,22 @@ instance Arbitrary ApiNetworkInfo where
             ]
 
 instance Arbitrary ApiWalletMode where
+    arbitrary = genericArbitrary
+    shrink = genericShrink
+
+instance Arbitrary ApiWalletCapabilities where
+    arbitrary = genericArbitrary
+    shrink = genericShrink
+
+instance Arbitrary ApiEraBuilds where
+    arbitrary = genericArbitrary
+    shrink = genericShrink
+
+instance Arbitrary ApiEraBuild where
+    arbitrary = genericArbitrary
+    shrink = genericShrink
+
+instance Arbitrary ApiWalletFeatures where
     arbitrary = genericArbitrary
     shrink = genericShrink
 

@@ -5,6 +5,7 @@
 
 module Cardano.Wallet.Api.Http.Server.Handlers.NetworkInformation
     ( getNetworkInformation
+    , toApiWalletCapabilities
     , makeApiBlockReferenceFromHeader
     , makeApiSlotReference
     , makeApiBlockReference
@@ -64,6 +65,9 @@ import Data.Generics.Internal.VL.Lens
 import Data.Generics.Labels
     (
     )
+import Data.Maybe
+    ( isJust
+    )
 import Data.Quantity
     ( Quantity (..)
     )
@@ -81,6 +85,7 @@ import Servant.Server
     )
 import Prelude
 
+import qualified Cardano.Wallet as W
 import qualified Cardano.Wallet.Api.Types as Api
 import qualified Cardano.Wallet.Api.Types.Era as ApiEra
 import qualified Cardano.Wallet.Read as Read
@@ -97,12 +102,14 @@ getNetworkInformation
         { syncProgress
         , currentNodeTip
         , currentNodeEra
+        , currentPParams
         , timeInterpreter
         }
     mode = liftIO $ do
         now <- currentRelativeTime ti
         nodeTip <- currentNodeTip
         nodeEra <- currentNodeEra
+        nodePP <- currentPParams
         apiNodeTip <-
             makeApiBlockReferenceFromTip
                 (neverFails "node tip is within safe-zone" timeInterpreter)
@@ -132,6 +139,8 @@ getNetworkInformation
                             NTestnet magic -> fromIntegral magic
                         )
                 , Api.walletMode = mode
+                , Api.walletCapabilities =
+                    Just $ toApiWalletCapabilities nodePP
                 }
       where
         ti :: TimeInterpreter (MaybeT IO)
@@ -148,6 +157,61 @@ getNetworkInformation
             (_, nextEpochStart) <- interpretQuery ti $ timeOfEpoch curEpoch
             let nextEpoch = EpochInfo (succ curEpoch) nextEpochStart
             return (tip, nextEpoch)
+
+-- | What the wallet builds in each era a node can be in, given the node's
+-- protocol parameters.
+--
+-- For the era the node is in, the answer is the build path's decision for the
+-- node's parameters. For an era the node is not in and whose parameters
+-- decide it ('W.buildInEraDependsOnPParams'), whether the wallet builds is
+-- left out, with the format it builds in when it does. For every other era
+-- it is 'W.buildEraInNodeEra', the answer for any parameters. So every answer
+-- given holds whatever parameters the chain carries when it reaches the era,
+-- also while the node is still syncing through earlier eras.
+toApiWalletCapabilities
+    :: Read.EraValue Read.PParams
+    -> Api.ApiWalletCapabilities
+toApiWalletCapabilities nodePP =
+    Api.ApiWalletCapabilities
+        { Api.eras =
+            Api.ApiEraBuilds
+                { Api.byron = inEra $ Read.EraValue Read.Byron
+                , Api.shelley = inEra $ Read.EraValue Read.Shelley
+                , Api.allegra = inEra $ Read.EraValue Read.Allegra
+                , Api.mary = inEra $ Read.EraValue Read.Mary
+                , Api.alonzo = inEra $ Read.EraValue Read.Alonzo
+                , Api.babbage = inEra $ Read.EraValue Read.Babbage
+                , Api.conway = inEra $ Read.EraValue Read.Conway
+                , Api.dijkstra = inEra $ Read.EraValue Read.Dijkstra
+                }
+        , Api.features =
+            Api.ApiWalletFeatures
+                { -- A withdrawal request withdraws the whole reward balance.
+                  Api.withdrawalAmount = False
+                , Api.walletAppliesDrepRule = W.withdrawalChecksVoteOnNode nodePP
+                }
+        }
+  where
+    inEra :: Read.EraValue Read.Era -> Api.ApiEraBuild
+    inEra era
+        | era == Read.getEra nodePP =
+            decided
+                $ either (const Nothing) (Just . W.buildEraOf)
+                $ W.pparamsForTxWriteInNodeEra nodePP
+        | W.buildInEraDependsOnPParams era =
+            Api.ApiEraBuild
+                { Api.canBuild = Nothing
+                , Api.buildEra = ApiEra.fromReadEra <$> W.buildEraInNodeEra era
+                }
+        | otherwise =
+            decided $ W.buildEraInNodeEra era
+
+    decided :: Maybe (Read.EraValue Read.Era) -> Api.ApiEraBuild
+    decided format =
+        Api.ApiEraBuild
+            { Api.canBuild = Just (isJust format)
+            , Api.buildEra = ApiEra.fromReadEra <$> format
+            }
 
 makeApiBlockReferenceFromHeader
     :: Monad m

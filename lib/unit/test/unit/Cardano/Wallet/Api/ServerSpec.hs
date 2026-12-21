@@ -4,12 +4,26 @@
 {-# LANGUAGE NumericUnderscores #-}
 {-# LANGUAGE Rank2Types #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 {-# OPTIONS_GHC -Wno-incomplete-uni-patterns #-}
 
 module Cardano.Wallet.Api.ServerSpec (spec) where
 
+import Cardano.Balance.Tx.Gen
+    ( mockPParams
+    )
+import Cardano.Ledger.Api.PParams
+    ( ppProtocolVersionL
+    , ppRefScriptCostMultiplierL
+    )
 import Cardano.Ledger.BaseTypes
-    ( unsafeNonZero
+    ( ProtVer (..)
+    , boundRational
+    , natVersion
+    , unsafeNonZero
+    )
+import Cardano.Ledger.Core
+    ( emptyPParams
     )
 import Cardano.Slotting.Slot
     ( EpochNo (..)
@@ -21,9 +35,19 @@ import Cardano.Wallet.Api.Http.Shelley.Server
     , getNetworkInformation
     , liftHandler
     )
+import Cardano.Wallet.Api.Http.Server.Handlers.NetworkInformation
+    ( toApiWalletCapabilities
+    )
 import Cardano.Wallet.Api.Types
-    ( ApiNetworkInformation (..)
+    ( ApiEraBuild (..)
+    , ApiEraBuilds (..)
+    , ApiNetworkInformation (..)
+    , ApiWalletCapabilities (..)
+    , ApiWalletFeatures (..)
     , ApiWalletMode (..)
+    )
+import Cardano.Wallet.Api.Types.Era
+    ( ApiEra (..)
     )
 import Cardano.Wallet.Application.Server
     ( Listen (..)
@@ -75,7 +99,8 @@ import Cardano.Wallet.Unsafe
     ( unsafeFromText
     )
 import Control.Monad
-    ( void
+    ( forM_
+    , void
     )
 import Control.Monad.Trans.Except
     ( ExceptT (..)
@@ -83,9 +108,18 @@ import Control.Monad.Trans.Except
     )
 import Data.Either
     ( isLeft
+    , isRight
+    )
+import Data.Function
+    ( (&)
+    )
+import Data.Generics.Internal.VL
+    ( set
+    , (^.)
     )
 import Data.Maybe
-    ( isJust
+    ( fromMaybe
+    , isJust
     , isNothing
     )
 import Data.SOP.Counting
@@ -152,6 +186,9 @@ import UnliftIO.Concurrent
     )
 import Prelude
 
+import qualified Cardano.Balance.Tx.Eras as Write
+import qualified Cardano.Balance.Tx.Tx as Write
+import qualified Cardano.Wallet as W
 import qualified Cardano.Wallet.Primitive.SyncProgress as S
 import qualified Cardano.Wallet.Primitive.Types.EpochNo as Epoch
 import qualified Cardano.Wallet.Primitive.Types.Pool as Pool
@@ -166,6 +203,7 @@ spec :: Spec
 spec = do
     serverSpec
     networkInfoSpec
+    walletCapabilitiesSpec
     errorHandlingSpec
     depositReturnedSpec
 
@@ -271,6 +309,19 @@ networkInfoSpec = describe "getNetworkInformation" $ do
                     else do
                         assertWith "networkTip is Just " $ isJust $ networkTip info
                         assertWith "nextEpoch is Just" $ isJust $ nextEpoch info
+
+    it "reports the eras the wallet builds in while the node is in Mary" $ do
+        st <- StartTime <$> getCurrentTime
+        let ti = forkInterpreter st
+        now <- currentRelativeTime ti
+        Right info <-
+            runHandler
+                $ getNetworkInformation
+                    (NTestnet 1)
+                    (mockNetworkLayer (SlotNo 0) ti now)
+                    Node
+        walletCapabilities info
+            `shouldBe` Just (capabilitiesWith (undecidedIn ApiConway) False)
   where
     assertWith :: String -> Bool -> PropertyM IO ()
     assertWith lbl condition = do
@@ -286,6 +337,8 @@ networkInfoSpec = describe "getNetworkInformation" $ do
     mockNetworkLayer sl ti relativeTime =
         dummyNetworkLayer
             { currentNodeEra = pure $ Read.EraValue Read.Mary
+            , currentPParams =
+                pure $ Read.EraValue $ Read.PParams @Read.Mary emptyPParams
             , currentNodeTip =
                 pure
                     $ Read.BlockTip
@@ -327,6 +380,113 @@ networkInfoSpec = describe "getNetworkInformation" $ do
             int = HF.mkInterpreter summary
         in
             mkTimeInterpreter nullTracer startTime (pure int)
+
+walletCapabilitiesSpec :: Spec
+walletCapabilitiesSpec = describe "toApiWalletCapabilities" $ do
+    let dijkstraPP = mockPParams @Write.Dijkstra
+        positive = fromMaybe (error "not a positive interval") . boundRational
+        atVersion v = set ppProtocolVersionL (ProtVer v 0)
+        inShelley = Read.EraValue $ Read.PParams @Read.Shelley emptyPParams
+        inMary = Read.EraValue $ Read.PParams @Read.Mary emptyPParams
+        inBabbage = Read.EraValue $ Read.PParams @Read.Babbage emptyPParams
+        inConwayAt v =
+            Read.EraValue
+                $ Read.PParams @Read.Conway
+                $ atVersion v
+                $ mockPParams @Write.Conway
+        inConway = inConwayAt (natVersion @10)
+        inDijkstra = Read.EraValue . Read.PParams @Read.Dijkstra
+        dearerDijkstraPP =
+            dijkstraPP & set ppRefScriptCostMultiplierL (positive 1.3)
+
+    it "reports Conway as built in Conway before Dijkstra, Dijkstra undecided"
+        $ do
+            forM_ [inShelley, inMary, inBabbage] $ \nodePP ->
+                toApiWalletCapabilities nodePP
+                    `shouldBe` capabilitiesWith (undecidedIn ApiConway) False
+            toApiWalletCapabilities inConway
+                `shouldBe` capabilitiesWith (undecidedIn ApiConway) True
+
+    it "reports Dijkstra as built in Conway on a Dijkstra node"
+        $ toApiWalletCapabilities (inDijkstra dijkstraPP)
+            `shouldBe` capabilitiesWith (buildsIn ApiConway) False
+
+    it "reports Dijkstra as not built when its reference script tiers are dearer"
+        $ toApiWalletCapabilities (inDijkstra dearerDijkstraPP)
+            `shouldBe` capabilitiesWith noBuild False
+
+    it "leaves the answer out only for an era whose parameters decide it"
+        $ do
+            filter W.buildInEraDependsOnPParams Read.knownEras
+                `shouldBe` [Read.EraValue Read.Dijkstra]
+            map
+                (isRight . W.pparamsForTxWriteInNodeEra)
+                [inDijkstra dijkstraPP, inDijkstra dearerDijkstraPP]
+                `shouldBe` [True, False]
+
+    it "reports that the wallet applies the DRep rule where its pre-check does"
+        $ do
+            let nodes =
+                    [ inMary
+                    , inConwayAt (natVersion @9)
+                    , inConwayAt (natVersion @10)
+                    , inConwayAt (natVersion @12)
+                    , inDijkstra $ atVersion (natVersion @12) dijkstraPP
+                    ]
+                reported =
+                    walletAppliesDrepRule . features . toApiWalletCapabilities
+                checks nodePP =
+                    either
+                        (const False)
+                        (W.withdrawalChecksVote (Read.getEra nodePP) . buildVersion)
+                        (W.pparamsForTxWriteInNodeEra nodePP)
+            map reported nodes `shouldBe` [False, False, True, True, False]
+            map reported nodes `shouldBe` map checks nodes
+
+    it "reports for the node's era what the build path decides there"
+        $ forM_ [inShelley, inMary, inBabbage, inConway, inDijkstra dijkstraPP]
+        $ \nodePP ->
+            W.buildEraInNodeEra (Read.getEra nodePP)
+                `shouldBe` either
+                    (const Nothing)
+                    (Just . W.buildEraOf)
+                    (W.pparamsForTxWriteInNodeEra nodePP)
+
+-- | The protocol version of the parameters the wallet builds with.
+buildVersion :: Write.PParamsInAnyRecentEra -> ProtVer
+buildVersion (Write.PParamsInAnyRecentEra _ pp) = pp ^. ppProtocolVersionL
+
+-- | The report of a wallet that builds in Conway on a Conway node, with the
+-- given answer for a Dijkstra node and the given DRep rule.
+capabilitiesWith :: ApiEraBuild -> Bool -> ApiWalletCapabilities
+capabilitiesWith dijkstraBuild drepRule =
+    ApiWalletCapabilities
+        { eras =
+            ApiEraBuilds
+                { byron = noBuild
+                , shelley = noBuild
+                , allegra = noBuild
+                , mary = noBuild
+                , alonzo = noBuild
+                , babbage = noBuild
+                , conway = buildsIn ApiConway
+                , dijkstra = dijkstraBuild
+                }
+        , features =
+            ApiWalletFeatures
+                { withdrawalAmount = False
+                , walletAppliesDrepRule = drepRule
+                }
+        }
+
+buildsIn :: ApiEra -> ApiEraBuild
+buildsIn era = ApiEraBuild{canBuild = Just True, buildEra = Just era}
+
+undecidedIn :: ApiEra -> ApiEraBuild
+undecidedIn era = ApiEraBuild{canBuild = Nothing, buildEra = Just era}
+
+noBuild :: ApiEraBuild
+noBuild = ApiEraBuild{canBuild = Just False, buildEra = Nothing}
 
 errorHandlingSpec :: Spec
 errorHandlingSpec = describe "liftHandler and toServerError" $ do

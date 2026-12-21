@@ -95,6 +95,8 @@ module Cardano.Wallet.Api.Types
     , ApiDRepMetaReference (..)
     , DRepStatus (..)
     , ApiDRepSpecifier (..)
+    , ApiEraBuild (..)
+    , ApiEraBuilds (..)
     , ApiEraInfo (..)
     , ApiExternalCertificate (..)
     , ApiExternalInput (..)
@@ -154,9 +156,11 @@ module Cardano.Wallet.Api.Types
     , ApiWallet (..)
     , ApiWalletAssetsBalance (..)
     , ApiWalletBalance (..)
+    , ApiWalletCapabilities (..)
     , ApiWalletDelegation (..)
     , ApiWalletDelegationNext (..)
     , ApiWalletDelegationStatus (..)
+    , ApiWalletFeatures (..)
     , ApiWalletLedgerVote (..)
     , ApiWalletInput (..)
     , ApiWalletMigrationBalance (..)
@@ -2013,9 +2017,62 @@ data ApiNetworkInformation = ApiNetworkInformation
     , nodeEra :: !ApiEra
     , networkInfo :: !ApiNetworkInfo
     , walletMode :: !ApiWalletMode
+    , walletCapabilities :: !(Maybe ApiWalletCapabilities)
     }
     deriving (Eq, Generic, Show)
     deriving (FromJSON, ToJSON) via DefaultRecord ApiNetworkInformation
+    deriving anyclass (NFData)
+
+-- | What the wallet builds on the chain the node follows: for each era the
+-- node can be in, and the features of its requests.
+data ApiWalletCapabilities = ApiWalletCapabilities
+    { eras :: !ApiEraBuilds
+    , features :: !ApiWalletFeatures
+    }
+    deriving (Eq, Generic, Show)
+    deriving (FromJSON, ToJSON) via DefaultRecord ApiWalletCapabilities
+    deriving anyclass (NFData)
+
+-- | For each era a node can be in, whether the wallet builds a transaction
+-- when the node is in that era.
+data ApiEraBuilds = ApiEraBuilds
+    { byron :: !ApiEraBuild
+    , shelley :: !ApiEraBuild
+    , allegra :: !ApiEraBuild
+    , mary :: !ApiEraBuild
+    , alonzo :: !ApiEraBuild
+    , babbage :: !ApiEraBuild
+    , conway :: !ApiEraBuild
+    , dijkstra :: !ApiEraBuild
+    }
+    deriving (Eq, Generic, Show)
+    deriving (FromJSON, ToJSON) via DefaultRecord ApiEraBuilds
+    deriving anyclass (NFData)
+
+data ApiEraBuild = ApiEraBuild
+    { canBuild :: !(Maybe Bool)
+    -- ^ Whether the wallet builds a transaction when the node is in the era,
+    -- absent when the protocol parameters of an era the node is not in
+    -- decide it.
+    , buildEra :: !(Maybe ApiEra)
+    -- ^ The era whose format it builds the transaction in when it builds,
+    -- absent when it does not build.
+    }
+    deriving (Eq, Generic, Show)
+    deriving (FromJSON, ToJSON) via DefaultRecord ApiEraBuild
+    deriving anyclass (NFData)
+
+data ApiWalletFeatures = ApiWalletFeatures
+    { withdrawalAmount :: !Bool
+    -- ^ Whether a withdrawal request can name an amount to withdraw, rather
+    -- than the whole reward balance.
+    , walletAppliesDrepRule :: !Bool
+    -- ^ Whether the wallet, before it builds a withdrawal from its own
+    -- key-hash reward account, refuses it when the account delegates no
+    -- vote, with the node in its current era and protocol parameters.
+    }
+    deriving (Eq, Generic, Show)
+    deriving (FromJSON, ToJSON) via DefaultRecord ApiWalletFeatures
     deriving anyclass (NFData)
 
 newtype ApiNetworkClock = ApiNetworkClock {ntpStatus :: NtpStatusWithOffset}

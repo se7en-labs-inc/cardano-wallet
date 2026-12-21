@@ -156,6 +156,11 @@ module Cardano.Wallet
     , readNodeTipStateForTxWrite
     , readNodeTipStateForTxWriteWithEra
     , pparamsForTxWrite
+    , pparamsForTxWriteInNodeEra
+    , buildEraInNodeEra
+    , buildEraOf
+    , buildInEraDependsOnPParams
+    , withdrawalChecksVoteOnNode
     , txWriteEra
     , buildSignSubmitTransaction
     , buildTransaction
@@ -2550,17 +2555,73 @@ readNodeTipStateForTxWriteWithEra
 readNodeTipStateForTxWriteWithEra netLayer = do
     timeTranslation <- toTimeTranslation (timeInterpreter netLayer)
     nodePP <- currentPParams netLayer
-    let mpp = Read.applyEraFun pparamsInRecentEra nodePP
-    case toRecentEraGADT mpp of
-        Left nopp ->
-            throwIO
-                $ ExceptionWriteTxEra
-                $ ErrNodeNotYetInRecentEra nopp
-        Right pp ->
-            either
-                (throwIO . ExceptionWriteTxEra)
-                (pure . (Read.getEra nodePP,,timeTranslation))
-                (pparamsForTxWrite pp)
+    either
+        (throwIO . ExceptionWriteTxEra)
+        (pure . (Read.getEra nodePP,,timeTranslation))
+        (pparamsForTxWriteInNodeEra nodePP)
+
+-- | The protocol parameters the wallet builds a transaction with, given the
+-- node's protocol parameters in whichever era the node is in, or why it does
+-- not build there: the node is in an era before the recent ones, or
+-- 'pparamsForTxWrite' refuses its parameters.
+--
+-- 'readNodeTipStateForTxWriteWithEra' builds with the result, and the network
+-- information endpoint reports it, so both make the same decision.
+pparamsForTxWriteInNodeEra
+    :: Read.EraValue Read.PParams
+    -> Either ErrWriteTxEra Write.PParamsInAnyRecentEra
+pparamsForTxWriteInNodeEra nodePP =
+    case toRecentEraGADT (Read.applyEraFun pparamsInRecentEra nodePP) of
+        Left nopp -> Left $ ErrNodeNotYetInRecentEra nopp
+        Right pp -> pparamsForTxWrite pp
+
+-- | The era whose format the wallet builds a transaction in when the node is
+-- in the given era, or 'Nothing' where the wallet does not build there: the
+-- recent eras of 'pparamsInRecentEra', each in the era of the parameters that
+-- 'pparamsForTxWrite' builds with when it accepts the node's parameters.
+buildEraInNodeEra :: Read.EraValue Read.Era -> Maybe (Read.EraValue Read.Era)
+buildEraInNodeEra (Read.EraValue era) = case era of
+    Read.Byron -> Nothing
+    Read.Shelley -> Nothing
+    Read.Allegra -> Nothing
+    Read.Mary -> Nothing
+    Read.Alonzo -> Nothing
+    Read.Babbage -> Nothing
+    Read.Conway -> Just $ Read.EraValue Read.Conway
+    Read.Dijkstra -> Just $ Read.EraValue Read.Conway
+
+-- | The era whose format the wallet builds a transaction in with the given
+-- parameters.
+buildEraOf :: Write.PParamsInAnyRecentEra -> Read.EraValue Read.Era
+buildEraOf (Write.PParamsInAnyRecentEra era _) = case era of
+    Write.RecentEraConway -> Read.EraValue Read.Conway
+    Write.RecentEraDijkstra -> Read.EraValue Read.Dijkstra
+
+-- | Whether the node's protocol parameters decide if the wallet builds a
+-- transaction when the node is in the given era: 'pparamsForTxWrite' accepts
+-- some parameters of Dijkstra and refuses others. In every other era
+-- 'buildEraInNodeEra' is the answer for all parameters.
+buildInEraDependsOnPParams :: Read.EraValue Read.Era -> Bool
+buildInEraDependsOnPParams (Read.EraValue era) = case era of
+    Read.Byron -> False
+    Read.Shelley -> False
+    Read.Allegra -> False
+    Read.Mary -> False
+    Read.Alonzo -> False
+    Read.Babbage -> False
+    Read.Conway -> False
+    Read.Dijkstra -> True
+
+-- | Whether 'assertIsVoting' checks the vote delegation of a withdrawal from
+-- a key-hash reward account that the wallet builds with the node's protocol
+-- parameters: 'withdrawalChecksVote' for the era the node is in and the
+-- protocol version of the parameters 'pparamsForTxWriteInNodeEra' gives.
+-- False where the wallet does not build.
+withdrawalChecksVoteOnNode :: Read.EraValue Read.PParams -> Bool
+withdrawalChecksVoteOnNode nodePP = case pparamsForTxWriteInNodeEra nodePP of
+    Left _ -> False
+    Right (Write.PParamsInAnyRecentEra era pp) ->
+        withdrawalChecksVote (Read.getEra nodePP) (protocolVersionOf era pp)
 
 -- | The protocol parameters the wallet builds a transaction with, given the
 -- protocol parameters of the node's era.

@@ -2450,6 +2450,76 @@ components:
               - mainnet
               - testnet
 
+    ApiEraBuild: &ApiEraBuild
+      type: object
+      properties:
+        can_build:
+          type: boolean
+          description: |
+            Whether the wallet builds a transaction when the node is in this
+            era. When false, the endpoints that build a transaction answer
+            with an error in this era. Absent when the protocol parameters
+            of this era decide it and the node is not in this era.
+        build_era:
+          <<: *ApiEra
+          description: |
+            The era whose format the wallet builds the transaction in when it
+            builds in this era. Absent when the wallet does not build in this
+            era.
+
+    ApiWalletCapabilities: &ApiWalletCapabilities
+      type: object
+      description: |
+        What the wallet builds on the chain the node follows. For the era the
+        node is in, `eras` gives the wallet's decision for the node's protocol
+        parameters. For every other era it gives only what holds for any
+        protocol parameters of that era, so each answer stays right while the
+        node is still syncing through earlier eras.
+      required:
+        - eras
+        - features
+      properties:
+        eras:
+          type: object
+          required:
+            - byron
+            - shelley
+            - allegra
+            - mary
+            - alonzo
+            - babbage
+            - conway
+            - dijkstra
+          properties:
+            byron: *ApiEraBuild
+            shelley: *ApiEraBuild
+            allegra: *ApiEraBuild
+            mary: *ApiEraBuild
+            alonzo: *ApiEraBuild
+            babbage: *ApiEraBuild
+            conway: *ApiEraBuild
+            dijkstra: *ApiEraBuild
+        features:
+          type: object
+          required:
+            - withdrawal_amount
+            - wallet_applies_drep_rule
+          properties:
+            withdrawal_amount:
+              type: boolean
+              description: |
+                Whether a withdrawal request can name an amount to withdraw.
+                When false, a withdrawal withdraws the whole reward balance.
+            wallet_applies_drep_rule:
+              type: boolean
+              description: |
+                Whether the wallet, before it builds a withdrawal from its own
+                key-hash reward account, refuses it when the account delegates
+                no vote, with the node in its current era and protocol
+                parameters. It follows the ledger rules of the node's era:
+                true on a Conway node outside the bootstrap phase, at every
+                protocol version, and false on a Dijkstra node.
+
     ApiNetworkInformation: &ApiNetworkInformation
       type: object
       required:
@@ -2470,6 +2540,7 @@ components:
           enum:
             - light
             - node
+        wallet_capabilities: *ApiWalletCapabilities
 
     ApiNetworkClock: &ApiNetworkClock
       <<: *networkInformationNtpStatus

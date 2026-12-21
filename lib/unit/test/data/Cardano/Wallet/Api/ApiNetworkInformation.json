@@ -2,123 +2,68 @@
     "samples": [
         {
             "network_info": {
-                "network_id": "mainnet",
-                "protocol_magic": 764824073
-            },
-            "next_epoch": {
-                "epoch_number": 5734,
-                "epoch_start_time": "1899-04-17T03:49:59Z"
-            },
-            "node_era": "shelley",
-            "node_tip": {
-                "absolute_slot_number": 987143,
-                "epoch_number": 6425,
-                "height": {
-                    "quantity": 10002,
-                    "unit": "block"
-                },
-                "slot_number": 7154,
-                "time": "1894-10-08T16:00:00Z"
-            },
-            "sync_progress": {
-                "status": "not_responding"
-            },
-            "wallet_mode": "node"
-        },
-        {
-            "network_info": {
                 "network_id": "testnet",
-                "protocol_magic": -8
+                "protocol_magic": -3
             },
             "network_tip": {
-                "absolute_slot_number": 7282775,
-                "epoch_number": 5965,
-                "slot_number": 1044,
-                "time": "1860-08-22T08:00:00Z"
-            },
-            "node_era": "babbage",
-            "node_tip": {
-                "absolute_slot_number": 1661798,
-                "epoch_number": 9802,
-                "height": {
-                    "quantity": 3257,
-                    "unit": "block"
-                },
-                "slot_number": 12416,
-                "time": "1873-04-03T13:59:52Z"
-            },
-            "sync_progress": {
-                "progress": {
-                    "quantity": 76.97,
-                    "unit": "percent"
-                },
-                "status": "syncing"
-            },
-            "wallet_mode": "node"
-        },
-        {
-            "network_info": {
-                "network_id": "mainnet",
-                "protocol_magic": 764824073
-            },
-            "network_tip": {
-                "absolute_slot_number": 6085569,
-                "epoch_number": 2848,
-                "slot_number": 8106,
-                "time": "1882-10-21T22:13:23Z"
+                "absolute_slot_number": 2,
+                "epoch_number": 0,
+                "slot_number": 0,
+                "time": "1862-06-12T02:25:03Z"
             },
             "next_epoch": {
-                "epoch_number": 5577,
-                "epoch_start_time": "1861-06-29T23:54:58Z"
+                "epoch_number": 1,
+                "epoch_start_time": "1887-07-24T03:00:00Z"
             },
-            "node_era": "babbage",
+            "node_era": "conway",
             "node_tip": {
-                "absolute_slot_number": 1812322,
-                "epoch_number": 14249,
+                "absolute_slot_number": 2,
+                "epoch_number": 0,
                 "height": {
-                    "quantity": 8411,
+                    "quantity": 0,
                     "unit": "block"
                 },
-                "slot_number": 3112,
-                "time": "1900-02-26T12:29:12.433322303446Z"
+                "slot_number": 0,
+                "time": "1863-09-05T14:09:30.734104349166Z"
             },
             "sync_progress": {
-                "progress": {
-                    "quantity": 50.66,
-                    "unit": "percent"
+                "status": "ready"
+            },
+            "wallet_capabilities": {
+                "eras": {
+                    "allegra": {
+                        "build_era": "allegra",
+                        "can_build": true
+                    },
+                    "alonzo": {
+                        "can_build": false
+                    },
+                    "babbage": {
+                        "build_era": "dijkstra",
+                        "can_build": true
+                    },
+                    "byron": {
+                        "can_build": true
+                    },
+                    "conway": {
+                        "can_build": true
+                    },
+                    "dijkstra": {
+                        "build_era": "shelley",
+                        "can_build": false
+                    },
+                    "mary": {
+                        "build_era": "alonzo",
+                        "can_build": true
+                    },
+                    "shelley": {
+                        "build_era": "dijkstra"
+                    }
                 },
-                "status": "syncing"
-            },
-            "wallet_mode": "node"
-        },
-        {
-            "network_info": {
-                "network_id": "testnet",
-                "protocol_magic": 29
-            },
-            "network_tip": {
-                "absolute_slot_number": 8249548,
-                "epoch_number": 576,
-                "slot_number": 4172,
-                "time": "1893-06-15T14:27:45Z"
-            },
-            "next_epoch": {
-                "epoch_number": 8447,
-                "epoch_start_time": "1875-05-12T13:00:00Z"
-            },
-            "node_era": "byron",
-            "node_tip": {
-                "absolute_slot_number": 8259201,
-                "epoch_number": 2589,
-                "height": {
-                    "quantity": 1778,
-                    "unit": "block"
-                },
-                "slot_number": 3415,
-                "time": "1900-12-05T02:32:14Z"
-            },
-            "sync_progress": {
-                "status": "not_responding"
+                "features": {
+                    "wallet_applies_drep_rule": false,
+                    "withdrawal_amount": true
+                }
             },
             "wallet_mode": "light"
         },
@@ -128,85 +73,218 @@
                 "protocol_magic": 764824073
             },
             "network_tip": {
-                "absolute_slot_number": 3632182,
-                "epoch_number": 5385,
-                "slot_number": 7530,
-                "time": "1869-09-07T17:31:04.9212569294Z"
+                "absolute_slot_number": 2,
+                "epoch_number": 0,
+                "slot_number": 0,
+                "time": "1859-11-24T13:00:00Z"
             },
             "next_epoch": {
-                "epoch_number": 10392,
-                "epoch_start_time": "1861-07-06T18:27:01Z"
+                "epoch_number": 2,
+                "epoch_start_time": "1870-09-30T16:27:58.029060457544Z"
+            },
+            "node_era": "dijkstra",
+            "node_tip": {
+                "absolute_slot_number": 4,
+                "epoch_number": 0,
+                "height": {
+                    "quantity": 2,
+                    "unit": "block"
+                },
+                "slot_number": 1,
+                "time": "1880-05-18T04:00:00Z"
+            },
+            "sync_progress": {
+                "status": "not_responding"
+            },
+            "wallet_capabilities": {
+                "eras": {
+                    "allegra": {
+                        "build_era": "allegra",
+                        "can_build": true
+                    },
+                    "alonzo": {
+                        "can_build": false
+                    },
+                    "babbage": {
+                        "can_build": true
+                    },
+                    "byron": {
+                        "build_era": "conway",
+                        "can_build": true
+                    },
+                    "conway": {
+                        "build_era": "alonzo",
+                        "can_build": true
+                    },
+                    "dijkstra": {
+                        "can_build": true
+                    },
+                    "mary": {
+                        "build_era": "shelley",
+                        "can_build": false
+                    },
+                    "shelley": {
+                        "build_era": "byron",
+                        "can_build": true
+                    }
+                },
+                "features": {
+                    "wallet_applies_drep_rule": false,
+                    "withdrawal_amount": false
+                }
+            },
+            "wallet_mode": "light"
+        },
+        {
+            "network_info": {
+                "network_id": "mainnet",
+                "protocol_magic": 764824073
+            },
+            "network_tip": {
+                "absolute_slot_number": 2,
+                "epoch_number": 1,
+                "slot_number": 0,
+                "time": "1905-07-17T18:54:41Z"
+            },
+            "next_epoch": {
+                "epoch_number": 0,
+                "epoch_start_time": "1863-10-12T04:38:26.277483642356Z"
             },
             "node_era": "mary",
             "node_tip": {
-                "absolute_slot_number": 3540199,
-                "epoch_number": 3398,
+                "absolute_slot_number": 2,
+                "epoch_number": 0,
                 "height": {
-                    "quantity": 9545,
+                    "quantity": 0,
                     "unit": "block"
                 },
-                "slot_number": 7762,
-                "time": "1895-11-14T16:00:00Z"
-            },
-            "sync_progress": {
-                "progress": {
-                    "quantity": 71.5,
-                    "unit": "percent"
-                },
-                "status": "syncing"
-            },
-            "wallet_mode": "light"
-        },
-        {
-            "network_info": {
-                "network_id": "mainnet",
-                "protocol_magic": 764824073
-            },
-            "next_epoch": {
-                "epoch_number": 11277,
-                "epoch_start_time": "1868-06-25T21:50:16.87341351637Z"
-            },
-            "node_era": "shelley",
-            "node_tip": {
-                "absolute_slot_number": 5608038,
-                "epoch_number": 12510,
-                "height": {
-                    "quantity": 15146,
-                    "unit": "block"
-                },
-                "slot_number": 14335,
-                "time": "1879-07-03T18:41:47Z"
+                "slot_number": 0,
+                "time": "1878-10-23T22:58:20Z"
             },
             "sync_progress": {
                 "status": "not_responding"
             },
-            "wallet_mode": "light"
+            "wallet_capabilities": {
+                "eras": {
+                    "allegra": {
+                        "build_era": "dijkstra",
+                        "can_build": true
+                    },
+                    "alonzo": {
+                        "build_era": "alonzo"
+                    },
+                    "babbage": {
+                        "can_build": true
+                    },
+                    "byron": {
+                        "can_build": false
+                    },
+                    "conway": {
+                        "build_era": "allegra",
+                        "can_build": true
+                    },
+                    "dijkstra": {
+                        "build_era": "babbage",
+                        "can_build": true
+                    },
+                    "mary": {
+                        "build_era": "byron"
+                    },
+                    "shelley": {
+                        "build_era": "mary",
+                        "can_build": false
+                    }
+                },
+                "features": {
+                    "wallet_applies_drep_rule": false,
+                    "withdrawal_amount": false
+                }
+            },
+            "wallet_mode": "node"
         },
         {
             "network_info": {
-                "network_id": "mainnet",
-                "protocol_magic": 764824073
+                "network_id": "testnet",
+                "protocol_magic": -3
             },
-            "network_tip": {
-                "absolute_slot_number": 3726089,
-                "epoch_number": 6737,
-                "slot_number": 9638,
-                "time": "1867-04-21T02:32:58.234387976934Z"
-            },
-            "next_epoch": {
-                "epoch_number": 7359,
-                "epoch_start_time": "1893-10-11T02:00:00Z"
-            },
-            "node_era": "shelley",
+            "node_era": "babbage",
             "node_tip": {
-                "absolute_slot_number": 103444,
-                "epoch_number": 10427,
+                "absolute_slot_number": 3,
+                "epoch_number": 0,
                 "height": {
-                    "quantity": 2722,
+                    "quantity": 0,
                     "unit": "block"
                 },
-                "slot_number": 4262,
-                "time": "1897-08-04T09:27:27.562892236648Z"
+                "slot_number": 1,
+                "time": "1897-11-19T06:35:13Z"
+            },
+            "sync_progress": {
+                "progress": {
+                    "quantity": 40.96,
+                    "unit": "percent"
+                },
+                "status": "syncing"
+            },
+            "wallet_capabilities": {
+                "eras": {
+                    "allegra": {
+                        "build_era": "alonzo"
+                    },
+                    "alonzo": {
+                        "build_era": "byron"
+                    },
+                    "babbage": {
+                        "build_era": "mary",
+                        "can_build": true
+                    },
+                    "byron": {
+                        "can_build": true
+                    },
+                    "conway": {
+                        "build_era": "alonzo",
+                        "can_build": false
+                    },
+                    "dijkstra": {},
+                    "mary": {
+                        "build_era": "dijkstra",
+                        "can_build": true
+                    },
+                    "shelley": {
+                        "can_build": true
+                    }
+                },
+                "features": {
+                    "wallet_applies_drep_rule": true,
+                    "withdrawal_amount": false
+                }
+            },
+            "wallet_mode": "node"
+        },
+        {
+            "network_info": {
+                "network_id": "testnet",
+                "protocol_magic": 1
+            },
+            "network_tip": {
+                "absolute_slot_number": 7,
+                "epoch_number": 1,
+                "slot_number": 1,
+                "time": "1869-01-23T03:07:03.085522623389Z"
+            },
+            "next_epoch": {
+                "epoch_number": 2,
+                "epoch_start_time": "1888-05-11T17:11:03Z"
+            },
+            "node_era": "byron",
+            "node_tip": {
+                "absolute_slot_number": 4,
+                "epoch_number": 0,
+                "height": {
+                    "quantity": 0,
+                    "unit": "block"
+                },
+                "slot_number": 1,
+                "time": "1870-08-17T00:14:54Z"
             },
             "sync_progress": {
                 "status": "ready"
@@ -216,63 +294,95 @@
         {
             "network_info": {
                 "network_id": "testnet",
-                "protocol_magic": -18
+                "protocol_magic": -1
             },
             "network_tip": {
-                "absolute_slot_number": 3737037,
-                "epoch_number": 3060,
-                "slot_number": 14705,
-                "time": "1876-07-17T20:32:29.159771324722Z"
+                "absolute_slot_number": 1,
+                "epoch_number": 1,
+                "slot_number": 0,
+                "time": "1902-11-04T17:55:47Z"
             },
-            "node_era": "babbage",
+            "next_epoch": {
+                "epoch_number": 1,
+                "epoch_start_time": "1874-12-12T19:38:26.546879679072Z"
+            },
+            "node_era": "allegra",
             "node_tip": {
-                "absolute_slot_number": 5754467,
-                "epoch_number": 13027,
+                "absolute_slot_number": 2,
+                "epoch_number": 0,
                 "height": {
-                    "quantity": 4100,
+                    "quantity": 1,
                     "unit": "block"
                 },
-                "slot_number": 2594,
-                "time": "1881-12-04T08:56:20.975120426236Z"
+                "slot_number": 0,
+                "time": "1890-08-30T06:54:34.166220660031Z"
             },
             "sync_progress": {
-                "progress": {
-                    "quantity": 83.14,
-                    "unit": "percent"
+                "status": "ready"
+            },
+            "wallet_capabilities": {
+                "eras": {
+                    "allegra": {
+                        "build_era": "alonzo"
+                    },
+                    "alonzo": {
+                        "build_era": "allegra",
+                        "can_build": true
+                    },
+                    "babbage": {
+                        "build_era": "allegra"
+                    },
+                    "byron": {
+                        "build_era": "mary",
+                        "can_build": false
+                    },
+                    "conway": {
+                        "build_era": "conway"
+                    },
+                    "dijkstra": {
+                        "build_era": "byron",
+                        "can_build": true
+                    },
+                    "mary": {
+                        "build_era": "allegra",
+                        "can_build": true
+                    },
+                    "shelley": {
+                        "build_era": "shelley"
+                    }
                 },
-                "status": "syncing"
+                "features": {
+                    "wallet_applies_drep_rule": false,
+                    "withdrawal_amount": true
+                }
             },
             "wallet_mode": "node"
         },
         {
             "network_info": {
-                "network_id": "testnet",
-                "protocol_magic": -7
+                "network_id": "mainnet",
+                "protocol_magic": 764824073
             },
             "network_tip": {
-                "absolute_slot_number": 1712410,
-                "epoch_number": 12339,
-                "slot_number": 2611,
-                "time": "1894-08-26T15:04:30Z"
+                "absolute_slot_number": 2,
+                "epoch_number": 0,
+                "slot_number": 0,
+                "time": "1877-03-14T12:35:22Z"
             },
-            "next_epoch": {
-                "epoch_number": 14638,
-                "epoch_start_time": "1873-01-01T04:00:00Z"
-            },
-            "node_era": "babbage",
+            "node_era": "dijkstra",
             "node_tip": {
-                "absolute_slot_number": 5825212,
-                "epoch_number": 2206,
+                "absolute_slot_number": 2,
+                "epoch_number": 0,
                 "height": {
-                    "quantity": 1980,
+                    "quantity": 1,
                     "unit": "block"
                 },
-                "slot_number": 86,
-                "time": "1882-04-13T23:53:55.640840160369Z"
+                "slot_number": 1,
+                "time": "1880-07-16T19:54:17.318470599554Z"
             },
             "sync_progress": {
                 "progress": {
-                    "quantity": 98.1,
+                    "quantity": 0.67,
                     "unit": "percent"
                 },
                 "status": "syncing"
@@ -281,39 +391,215 @@
         },
         {
             "network_info": {
+                "network_id": "testnet",
+                "protocol_magic": -2
+            },
+            "network_tip": {
+                "absolute_slot_number": 2,
+                "epoch_number": 1,
+                "slot_number": 0,
+                "time": "1904-12-05T01:00:00Z"
+            },
+            "next_epoch": {
+                "epoch_number": 2,
+                "epoch_start_time": "1889-10-04T12:46:11Z"
+            },
+            "node_era": "byron",
+            "node_tip": {
+                "absolute_slot_number": 4,
+                "epoch_number": 0,
+                "height": {
+                    "quantity": 1,
+                    "unit": "block"
+                },
+                "slot_number": 0,
+                "time": "1861-05-29T08:37:52Z"
+            },
+            "sync_progress": {
+                "status": "not_responding"
+            },
+            "wallet_capabilities": {
+                "eras": {
+                    "allegra": {
+                        "can_build": false
+                    },
+                    "alonzo": {
+                        "build_era": "dijkstra",
+                        "can_build": false
+                    },
+                    "babbage": {
+                        "build_era": "babbage",
+                        "can_build": true
+                    },
+                    "byron": {
+                        "build_era": "conway",
+                        "can_build": true
+                    },
+                    "conway": {
+                        "build_era": "mary",
+                        "can_build": true
+                    },
+                    "dijkstra": {
+                        "build_era": "dijkstra",
+                        "can_build": true
+                    },
+                    "mary": {
+                        "build_era": "allegra",
+                        "can_build": true
+                    },
+                    "shelley": {
+                        "build_era": "conway",
+                        "can_build": false
+                    }
+                },
+                "features": {
+                    "wallet_applies_drep_rule": false,
+                    "withdrawal_amount": true
+                }
+            },
+            "wallet_mode": "node"
+        },
+        {
+            "network_info": {
                 "network_id": "mainnet",
                 "protocol_magic": 764824073
             },
             "network_tip": {
-                "absolute_slot_number": 1532775,
-                "epoch_number": 4985,
-                "slot_number": 4206,
-                "time": "1860-10-16T19:00:00Z"
+                "absolute_slot_number": 4,
+                "epoch_number": 1,
+                "slot_number": 0,
+                "time": "1859-08-13T22:45:26Z"
             },
             "next_epoch": {
-                "epoch_number": 10927,
-                "epoch_start_time": "1892-02-09T01:47:27Z"
+                "epoch_number": 0,
+                "epoch_start_time": "1905-04-13T17:49:57Z"
+            },
+            "node_era": "babbage",
+            "node_tip": {
+                "absolute_slot_number": 3,
+                "epoch_number": 1,
+                "height": {
+                    "quantity": 0,
+                    "unit": "block"
+                },
+                "slot_number": 0,
+                "time": "1872-12-05T12:09:05.503864209552Z"
+            },
+            "sync_progress": {
+                "status": "ready"
+            },
+            "wallet_capabilities": {
+                "eras": {
+                    "allegra": {
+                        "build_era": "babbage",
+                        "can_build": false
+                    },
+                    "alonzo": {
+                        "build_era": "allegra",
+                        "can_build": false
+                    },
+                    "babbage": {
+                        "build_era": "allegra",
+                        "can_build": true
+                    },
+                    "byron": {
+                        "build_era": "mary"
+                    },
+                    "conway": {
+                        "build_era": "dijkstra",
+                        "can_build": true
+                    },
+                    "dijkstra": {
+                        "build_era": "babbage",
+                        "can_build": false
+                    },
+                    "mary": {
+                        "build_era": "mary",
+                        "can_build": false
+                    },
+                    "shelley": {
+                        "build_era": "mary"
+                    }
+                },
+                "features": {
+                    "wallet_applies_drep_rule": true,
+                    "withdrawal_amount": false
+                }
+            },
+            "wallet_mode": "light"
+        },
+        {
+            "network_info": {
+                "network_id": "testnet",
+                "protocol_magic": 1
+            },
+            "network_tip": {
+                "absolute_slot_number": 2,
+                "epoch_number": 0,
+                "slot_number": 1,
+                "time": "1906-12-02T11:00:00Z"
+            },
+            "next_epoch": {
+                "epoch_number": 0,
+                "epoch_start_time": "1900-03-25T23:44:45Z"
             },
             "node_era": "allegra",
             "node_tip": {
-                "absolute_slot_number": 8369192,
-                "epoch_number": 3059,
+                "absolute_slot_number": 1,
+                "epoch_number": 1,
                 "height": {
-                    "quantity": 753,
+                    "quantity": 0,
                     "unit": "block"
                 },
-                "slot_number": 15297,
-                "time": "1867-02-21T16:54:08.934209129419Z"
+                "slot_number": 0,
+                "time": "1881-07-23T16:00:00Z"
             },
             "sync_progress": {
                 "progress": {
-                    "quantity": 50.88,
+                    "quantity": 91.66,
                     "unit": "percent"
                 },
                 "status": "syncing"
             },
-            "wallet_mode": "node"
+            "wallet_capabilities": {
+                "eras": {
+                    "allegra": {
+                        "build_era": "babbage",
+                        "can_build": false
+                    },
+                    "alonzo": {
+                        "can_build": false
+                    },
+                    "babbage": {
+                        "build_era": "conway",
+                        "can_build": false
+                    },
+                    "byron": {
+                        "can_build": true
+                    },
+                    "conway": {
+                        "build_era": "dijkstra",
+                        "can_build": true
+                    },
+                    "dijkstra": {
+                        "build_era": "shelley"
+                    },
+                    "mary": {
+                        "build_era": "alonzo",
+                        "can_build": true
+                    },
+                    "shelley": {
+                        "build_era": "byron",
+                        "can_build": false
+                    }
+                },
+                "features": {
+                    "wallet_applies_drep_rule": false,
+                    "withdrawal_amount": true
+                }
+            },
+            "wallet_mode": "light"
         }
     ],
-    "seed": 482627922
+    "seed": 1005370039
 }

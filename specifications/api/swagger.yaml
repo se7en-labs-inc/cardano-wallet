@@ -2237,6 +2237,25 @@ x-maximumTokenBundleSize: &maximumTokenBundleSize
       enum:
         - byte
 
+x-maximumBlockBodySize: &maximumBlockBodySize
+  type: object
+  description: |
+    The maximum size of a block body, the protocol parameter `maxBlockBodySize`
+    of the current era. Absent in Byron, which limits the size of the whole
+    block instead.
+  required:
+    - quantity
+    - unit
+  properties:
+    quantity:
+      type: number
+      minimum: 0
+      example: 90112
+    unit:
+      type: string
+      enum:
+        - byte
+
 x-txScriptValidity: &txScriptValidity
   description: |
     Indicates whether the phase-2 monetary policy script (e.g. Plutus script)
@@ -2522,6 +2541,8 @@ components:
           <<: *maximumTokenBundleSize
         execution_unit_prices:
           <<: *executionUnitPrices
+        maximum_block_body_size:
+          <<: *maximumBlockBodySize
 
     ApiSelectCoinsPayments: &ApiSelectCoinsPayments
       type: object

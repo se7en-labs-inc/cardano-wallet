@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE FlexibleContexts #-}
@@ -36,8 +37,12 @@ import Control.DeepSeq
 import Control.Lens
     ( (^.)
     )
+import Data.Quantity
+    ( Quantity
+    )
 import Data.Word
     ( Word16
+    , Word32
     )
 import Fmt
     ( Buildable (..)
@@ -90,6 +95,10 @@ data ProtocolParameters = ProtocolParameters
     -- used to determine the fee for the use of a script within a
     -- transaction, based on the 'ExecutionUnits' needed by the use of
     -- the script.
+    , maximumBlockBodySize
+        :: Maybe (Quantity "byte" Word32)
+    -- ^ The maximum size of a block body, in bytes. 'Nothing' in Byron, whose
+    -- update system limits the size of the whole block instead.
     }
     deriving (Eq, Generic, Show)
 
@@ -104,6 +113,7 @@ instance NFData ProtocolParameters where
             , rnf maximumCollateralInputCount
             , rnf minimumCollateralPercentage
             , rnf executionUnitPrices
+            , rnf maximumBlockBodySize
             -- currentLedgerProtocolParameters is omitted
             ]
 
@@ -122,4 +132,6 @@ instance Buildable ProtocolParameters where
                 <> indentF 2 (build (pp ^. #eras))
             , "Execution unit prices: "
                 <> maybe "not specified" build (pp ^. #executionUnitPrices)
+            , "Maximum block body size: "
+                <> maybe "not specified" build (pp ^. #maximumBlockBodySize)
             ]

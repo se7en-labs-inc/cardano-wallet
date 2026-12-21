@@ -2,15 +2,152 @@
     "samples": [
         {
             "active_slot_coefficient": {
-                "quantity": 82.17986190104037,
+                "quantity": 61.26245845246597,
                 "unit": "percent"
             },
-            "blockchain_start_time": "1887-01-24T11:30:19.719407000794Z",
+            "blockchain_start_time": "1897-07-08T07:48:13Z",
             "decentralization_level": {
-                "quantity": 72.16,
+                "quantity": 89.18,
                 "unit": "percent"
             },
-            "desired_pool_number": 0,
+            "desired_pool_number": 2,
+            "epoch_length": {
+                "quantity": 2,
+                "unit": "slot"
+            },
+            "eras": {
+                "allegra": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1894-10-19T09:06:38.061551137416Z"
+                },
+                "alonzo": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1895-08-13T06:15:26Z"
+                },
+                "babbage": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1867-01-27T12:08:34Z"
+                },
+                "byron": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1880-12-17T17:09:38Z"
+                },
+                "conway": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1860-11-18T22:00:00Z"
+                },
+                "dijkstra": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1867-09-28T09:44:07Z"
+                },
+                "mary": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1864-06-11T22:44:34.289209724331Z"
+                },
+                "shelley": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1905-02-22T08:11:11Z"
+                }
+            },
+            "execution_unit_prices": {
+                "memory_unit_price": 0,
+                "step_price": 2
+            },
+            "genesis_block_hash": "42186426333c637d745ee64905545717716b101a41ed581256035b7037624853",
+            "maximum_block_body_size": {
+                "quantity": 1,
+                "unit": "byte"
+            },
+            "maximum_collateral_input_count": 0,
+            "maximum_token_bundle_size": {
+                "quantity": 0,
+                "unit": "byte"
+            },
+            "minimum_collateral_percentage": 1,
+            "security_parameter": {
+                "quantity": 0,
+                "unit": "block"
+            },
+            "slot_length": {
+                "quantity": 8242,
+                "unit": "second"
+            }
+        },
+        {
+            "active_slot_coefficient": {
+                "quantity": 3.6087628753180216,
+                "unit": "percent"
+            },
+            "blockchain_start_time": "1890-06-07T08:00:00Z",
+            "decentralization_level": {
+                "quantity": 42.19,
+                "unit": "percent"
+            },
+            "desired_pool_number": 2,
+            "epoch_length": {
+                "quantity": 0,
+                "unit": "slot"
+            },
+            "eras": {
+                "allegra": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1892-01-23T10:00:00Z"
+                },
+                "alonzo": null,
+                "babbage": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1866-03-01T11:27:52.545059816993Z"
+                },
+                "byron": null,
+                "conway": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1879-04-04T19:44:42Z"
+                },
+                "dijkstra": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1891-10-26T03:57:21.748042160616Z"
+                },
+                "mary": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1869-01-26T02:36:24Z"
+                },
+                "shelley": null
+            },
+            "execution_unit_prices": {
+                "memory_unit_price": 0,
+                "step_price": 0
+            },
+            "genesis_block_hash": "3b1e3718387d4b3bc0181f37267e651f125b3a4e7607022e656b224403fa6e66",
+            "maximum_block_body_size": {
+                "quantity": 0,
+                "unit": "byte"
+            },
+            "maximum_collateral_input_count": 0,
+            "maximum_token_bundle_size": {
+                "quantity": 1,
+                "unit": "byte"
+            },
+            "minimum_collateral_percentage": 1,
+            "security_parameter": {
+                "quantity": 2,
+                "unit": "block"
+            },
+            "slot_length": {
+                "quantity": 9996,
+                "unit": "second"
+            }
+        },
+        {
+            "active_slot_coefficient": {
+                "quantity": 26.273642896034126,
+                "unit": "percent"
+            },
+            "blockchain_start_time": "1882-10-03T13:00:00Z",
+            "decentralization_level": {
+                "quantity": 70.93,
+                "unit": "percent"
+            },
+            "desired_pool_number": 1,
             "epoch_length": {
                 "quantity": 2,
                 "unit": "slot"
@@ -18,33 +155,106 @@
             "eras": {
                 "allegra": {
                     "epoch_number": 1,
-                    "epoch_start_time": "1896-05-06T20:50:30.659153580361Z"
+                    "epoch_start_time": "1868-06-28T14:41:17Z"
                 },
                 "alonzo": {
                     "epoch_number": 1,
-                    "epoch_start_time": "1876-12-14T22:27:16Z"
+                    "epoch_start_time": "1882-03-30T02:41:50.589002318764Z"
                 },
-                "babbage": null,
-                "byron": {
+                "babbage": {
                     "epoch_number": 1,
-                    "epoch_start_time": "1859-01-08T14:38:09Z"
+                    "epoch_start_time": "1884-10-08T13:47:32Z"
                 },
-                "conway": null,
+                "byron": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1862-09-24T07:21:56Z"
+                },
+                "conway": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1861-02-27T11:23:16Z"
+                },
                 "dijkstra": null,
+                "mary": null,
+                "shelley": null
+            },
+            "genesis_block_hash": "78256b7a041e7c3a292d63b33d5dca66253c25675c704a61821baed750990475",
+            "maximum_block_body_size": {
+                "quantity": 2,
+                "unit": "byte"
+            },
+            "maximum_collateral_input_count": 0,
+            "maximum_token_bundle_size": {
+                "quantity": 1,
+                "unit": "byte"
+            },
+            "minimum_collateral_percentage": 2,
+            "security_parameter": {
+                "quantity": 0,
+                "unit": "block"
+            },
+            "slot_length": {
+                "quantity": 6790,
+                "unit": "second"
+            }
+        },
+        {
+            "active_slot_coefficient": {
+                "quantity": 26.456493892545076,
+                "unit": "percent"
+            },
+            "blockchain_start_time": "1890-11-23T19:00:34Z",
+            "decentralization_level": {
+                "quantity": 88.38,
+                "unit": "percent"
+            },
+            "desired_pool_number": 2,
+            "epoch_length": {
+                "quantity": 2,
+                "unit": "slot"
+            },
+            "eras": {
+                "allegra": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1890-01-21T11:00:00Z"
+                },
+                "alonzo": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1873-05-29T05:31:56.723955391524Z"
+                },
+                "babbage": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1877-11-04T20:44:25Z"
+                },
+                "byron": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1878-12-21T14:53:12.311139603982Z"
+                },
+                "conway": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1898-03-15T03:00:00Z"
+                },
+                "dijkstra": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1903-10-27T20:00:00Z"
+                },
                 "mary": {
                     "epoch_number": 1,
-                    "epoch_start_time": "1883-12-13T04:16:51Z"
+                    "epoch_start_time": "1895-09-21T17:03:11Z"
                 },
                 "shelley": {
                     "epoch_number": 1,
-                    "epoch_start_time": "1863-06-15T12:05:34.081653681152Z"
+                    "epoch_start_time": "1892-12-01T11:01:39.927989318047Z"
                 }
             },
             "execution_unit_prices": {
-                "memory_unit_price": 1,
+                "memory_unit_price": 2,
                 "step_price": 1
             },
-            "genesis_block_hash": "7e71357a47527b7b6f4b333a756d41767148b5352e2f4d6dcdc97c57480bec41",
+            "genesis_block_hash": "2607bb15091c2619650c39670817ce47736ce17cf2225a792b67482342561853",
+            "maximum_block_body_size": {
+                "quantity": 0,
+                "unit": "byte"
+            },
             "maximum_collateral_input_count": 0,
             "maximum_token_bundle_size": {
                 "quantity": 1,
@@ -52,65 +262,62 @@
             },
             "minimum_collateral_percentage": 0,
             "security_parameter": {
-                "quantity": 2,
+                "quantity": 1,
                 "unit": "block"
             },
             "slot_length": {
-                "quantity": 2696,
+                "quantity": 669,
                 "unit": "second"
             }
         },
         {
             "active_slot_coefficient": {
-                "quantity": 21.536738804232314,
+                "quantity": 7.938059215652197,
                 "unit": "percent"
             },
-            "blockchain_start_time": "1865-06-22T21:00:00Z",
+            "blockchain_start_time": "1862-11-04T04:28:49Z",
             "decentralization_level": {
-                "quantity": 61.22,
+                "quantity": 26.97,
                 "unit": "percent"
             },
             "desired_pool_number": 2,
             "epoch_length": {
-                "quantity": 2,
+                "quantity": 1,
                 "unit": "slot"
             },
             "eras": {
                 "allegra": {
                     "epoch_number": 1,
-                    "epoch_start_time": "1883-06-30T19:00:00Z"
+                    "epoch_start_time": "1903-08-22T02:07:39Z"
                 },
                 "alonzo": {
                     "epoch_number": 1,
-                    "epoch_start_time": "1898-04-27T12:39:51Z"
+                    "epoch_start_time": "1885-07-20T10:07:14.43169425458Z"
                 },
                 "babbage": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1899-08-05T17:31:39Z"
+                    "epoch_number": 1,
+                    "epoch_start_time": "1876-06-06T17:00:00Z"
                 },
                 "byron": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1906-12-24T02:00:00Z"
+                    "epoch_number": 1,
+                    "epoch_start_time": "1904-01-31T14:00:00Z"
                 },
                 "conway": null,
                 "dijkstra": {
                     "epoch_number": 1,
-                    "epoch_start_time": "1879-06-03T05:25:27Z"
+                    "epoch_start_time": "1892-05-11T19:43:54Z"
                 },
                 "mary": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1892-01-04T17:20:17.926082843043Z"
+                    "epoch_number": 1,
+                    "epoch_start_time": "1860-11-16T19:13:23Z"
                 },
-                "shelley": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1890-02-04T05:00:00Z"
-                }
+                "shelley": null
             },
-            "execution_unit_prices": {
-                "memory_unit_price": 1,
-                "step_price": 2
+            "genesis_block_hash": "5d68adf9646c167c51177e1842ea75195a09d07321d0134d232b4c166906607c",
+            "maximum_block_body_size": {
+                "quantity": 1,
+                "unit": "byte"
             },
-            "genesis_block_hash": "4f68765c6b1d733ca464124a537f3a6e2f1d7f7e1d6b1258783d0ddfb13a2279",
             "maximum_collateral_input_count": 1,
             "maximum_token_bundle_size": {
                 "quantity": 1,
@@ -122,78 +329,151 @@
                 "unit": "block"
             },
             "slot_length": {
-                "quantity": 9112,
+                "quantity": 6155,
                 "unit": "second"
             }
         },
         {
             "active_slot_coefficient": {
-                "quantity": 1.8959380707675972,
+                "quantity": 3.1160516658944593,
                 "unit": "percent"
             },
-            "blockchain_start_time": "1880-02-12T04:00:00Z",
+            "blockchain_start_time": "1873-09-20T20:37:24Z",
             "decentralization_level": {
-                "quantity": 27.7,
+                "quantity": 93.99,
                 "unit": "percent"
             },
-            "desired_pool_number": 2,
+            "desired_pool_number": 1,
             "epoch_length": {
                 "quantity": 2,
                 "unit": "slot"
             },
             "eras": {
-                "allegra": null,
+                "allegra": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1883-05-11T15:33:49.74543061568Z"
+                },
                 "alonzo": null,
                 "babbage": {
                     "epoch_number": 1,
-                    "epoch_start_time": "1897-02-10T08:21:09.017601949548Z"
+                    "epoch_start_time": "1881-06-21T15:32:43.52741206842Z"
                 },
-                "byron": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1874-02-27T08:21:26Z"
-                },
-                "conway": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1904-11-06T22:00:00Z"
-                },
+                "byron": null,
+                "conway": null,
                 "dijkstra": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1893-08-13T14:00:00Z"
+                    "epoch_number": 0,
+                    "epoch_start_time": "1898-03-27T20:28:08Z"
                 },
                 "mary": {
                     "epoch_number": 1,
-                    "epoch_start_time": "1894-02-11T22:49:49.210124315603Z"
+                    "epoch_start_time": "1898-01-26T09:47:55Z"
                 },
-                "shelley": null
+                "shelley": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1889-10-03T23:04:58Z"
+                }
             },
-            "execution_unit_prices": {
-                "memory_unit_price": 1,
-                "step_price": 2
+            "genesis_block_hash": "4c20263b06ac78040624395b3629588f16620e13503e35144142657e4d7138dd",
+            "maximum_block_body_size": {
+                "quantity": 2,
+                "unit": "byte"
             },
-            "genesis_block_hash": "47127009257c5e636b01097b5534fe18742240a08d4959e15b6b600d5c42626a",
             "maximum_collateral_input_count": 1,
             "maximum_token_bundle_size": {
                 "quantity": 0,
                 "unit": "byte"
             },
-            "minimum_collateral_percentage": 0,
+            "minimum_collateral_percentage": 1,
             "security_parameter": {
                 "quantity": 2,
                 "unit": "block"
             },
             "slot_length": {
-                "quantity": 725,
+                "quantity": 6011,
                 "unit": "second"
             }
         },
         {
             "active_slot_coefficient": {
-                "quantity": 44.90932296467507,
+                "quantity": 39.85107986317655,
                 "unit": "percent"
             },
-            "blockchain_start_time": "1879-03-03T20:33:02.136252924972Z",
+            "blockchain_start_time": "1862-09-23T14:19:56Z",
             "decentralization_level": {
-                "quantity": 60.37,
+                "quantity": 94.35,
+                "unit": "percent"
+            },
+            "desired_pool_number": 1,
+            "epoch_length": {
+                "quantity": 1,
+                "unit": "slot"
+            },
+            "eras": {
+                "allegra": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1879-01-26T16:14:33Z"
+                },
+                "alonzo": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1870-03-17T22:00:00Z"
+                },
+                "babbage": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1874-11-19T14:27:27.359145847781Z"
+                },
+                "byron": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1883-03-24T20:21:24.108674248115Z"
+                },
+                "conway": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1905-07-05T21:41:16Z"
+                },
+                "dijkstra": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1864-10-06T20:27:45Z"
+                },
+                "mary": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1895-02-13T04:00:00Z"
+                },
+                "shelley": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1878-04-14T06:27:18Z"
+                }
+            },
+            "execution_unit_prices": {
+                "memory_unit_price": 2,
+                "step_price": 1
+            },
+            "genesis_block_hash": "38214c1e186e2605190d435b1c12bf2c53317039ba072065227f704a194f2c5a",
+            "maximum_block_body_size": {
+                "quantity": 0,
+                "unit": "byte"
+            },
+            "maximum_collateral_input_count": 0,
+            "maximum_token_bundle_size": {
+                "quantity": 0,
+                "unit": "byte"
+            },
+            "minimum_collateral_percentage": 1,
+            "security_parameter": {
+                "quantity": 1,
+                "unit": "block"
+            },
+            "slot_length": {
+                "quantity": 7891,
+                "unit": "second"
+            }
+        },
+        {
+            "active_slot_coefficient": {
+                "quantity": 13.777665547749644,
+                "unit": "percent"
+            },
+            "blockchain_start_time": "1859-12-28T23:24:59.40343188183Z",
+            "decentralization_level": {
+                "quantity": 38.26,
                 "unit": "percent"
             },
             "desired_pool_number": 0,
@@ -202,31 +482,114 @@
                 "unit": "slot"
             },
             "eras": {
-                "allegra": null,
+                "allegra": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1906-08-24T07:45:50.522394017807Z"
+                },
+                "alonzo": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1891-04-07T11:00:00Z"
+                },
+                "babbage": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1885-04-03T19:55:28Z"
+                },
+                "byron": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1859-04-24T14:00:00Z"
+                },
+                "conway": null,
+                "dijkstra": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1891-07-20T09:41:22Z"
+                },
+                "mary": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1885-03-12T11:00:00Z"
+                },
+                "shelley": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1868-10-27T00:43:36Z"
+                }
+            },
+            "execution_unit_prices": {
+                "memory_unit_price": 1,
+                "step_price": 1.5
+            },
+            "genesis_block_hash": "3c144b5a04905526bf1bc72d084f53564412124d34c43fac49da036a5e3e7d6a",
+            "maximum_collateral_input_count": 1,
+            "maximum_token_bundle_size": {
+                "quantity": 2,
+                "unit": "byte"
+            },
+            "minimum_collateral_percentage": 2,
+            "security_parameter": {
+                "quantity": 0,
+                "unit": "block"
+            },
+            "slot_length": {
+                "quantity": 3987,
+                "unit": "second"
+            }
+        },
+        {
+            "active_slot_coefficient": {
+                "quantity": 87.02897487350388,
+                "unit": "percent"
+            },
+            "blockchain_start_time": "1885-09-18T16:00:00Z",
+            "decentralization_level": {
+                "quantity": 71.36,
+                "unit": "percent"
+            },
+            "desired_pool_number": 2,
+            "epoch_length": {
+                "quantity": 2,
+                "unit": "slot"
+            },
+            "eras": {
+                "allegra": {
+                    "epoch_number": 0,
+                    "epoch_start_time": "1869-05-09T07:52:57Z"
+                },
                 "alonzo": {
                     "epoch_number": 0,
-                    "epoch_start_time": "1901-06-05T07:36:17Z"
+                    "epoch_start_time": "1891-03-13T22:34:16Z"
                 },
                 "babbage": {
                     "epoch_number": 0,
-                    "epoch_start_time": "1874-03-16T16:41:45.358734372823Z"
+                    "epoch_start_time": "1896-02-27T02:50:23Z"
                 },
                 "byron": null,
-                "conway": null,
+                "conway": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1900-11-24T23:35:55.945208633313Z"
+                },
                 "dijkstra": {
                     "epoch_number": 0,
-                    "epoch_start_time": "1904-02-21T01:04:14Z"
+                    "epoch_start_time": "1860-06-28T01:00:00Z"
                 },
-                "mary": null,
+                "mary": {
+                    "epoch_number": 1,
+                    "epoch_start_time": "1897-11-04T00:10:38Z"
+                },
                 "shelley": {
                     "epoch_number": 0,
-                    "epoch_start_time": "1880-10-06T12:00:00Z"
+                    "epoch_start_time": "1899-07-27T21:06:50Z"
                 }
             },
-            "genesis_block_hash": "07315b3203096f0f291d56477a1c0f7b544e5f696a76d9450f3e750b562c732e",
-            "maximum_collateral_input_count": 1,
+            "execution_unit_prices": {
+                "memory_unit_price": 0,
+                "step_price": 2
+            },
+            "genesis_block_hash": "7e7b97395d70300c6c671d2c1b592a115df2ee9209772b10ee411a7480397910",
+            "maximum_block_body_size": {
+                "quantity": 1,
+                "unit": "byte"
+            },
+            "maximum_collateral_input_count": 2,
             "maximum_token_bundle_size": {
-                "quantity": 0,
+                "quantity": 2,
                 "unit": "byte"
             },
             "minimum_collateral_percentage": 2,
@@ -235,373 +598,80 @@
                 "unit": "block"
             },
             "slot_length": {
-                "quantity": 498,
+                "quantity": 4748,
                 "unit": "second"
             }
         },
         {
             "active_slot_coefficient": {
-                "quantity": 11.280816680464083,
+                "quantity": 34.719913495603194,
                 "unit": "percent"
             },
-            "blockchain_start_time": "1903-01-02T20:00:00Z",
+            "blockchain_start_time": "1884-12-15T21:24:57Z",
             "decentralization_level": {
-                "quantity": 16.27,
+                "quantity": 35.34,
                 "unit": "percent"
             },
             "desired_pool_number": 2,
             "epoch_length": {
-                "quantity": 2,
-                "unit": "slot"
-            },
-            "eras": {
-                "allegra": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1865-05-21T09:09:02.02263056047Z"
-                },
-                "alonzo": null,
-                "babbage": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1872-03-12T11:55:09Z"
-                },
-                "byron": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1883-05-15T04:07:37.913345228013Z"
-                },
-                "conway": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1879-01-09T19:49:14Z"
-                },
-                "dijkstra": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1878-04-08T12:00:00Z"
-                },
-                "mary": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1859-04-08T16:08:57Z"
-                },
-                "shelley": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1889-03-22T01:17:56.789692746803Z"
-                }
-            },
-            "execution_unit_prices": {
-                "memory_unit_price": 2,
-                "step_price": 0.5
-            },
-            "genesis_block_hash": "3634091a3d29443c70224e34d7c938581d2e62590bf0514830791a4b57151b6d",
-            "maximum_collateral_input_count": 0,
-            "maximum_token_bundle_size": {
-                "quantity": 0,
-                "unit": "byte"
-            },
-            "minimum_collateral_percentage": 0,
-            "security_parameter": {
-                "quantity": 2,
-                "unit": "block"
-            },
-            "slot_length": {
-                "quantity": 4179,
-                "unit": "second"
-            }
-        },
-        {
-            "active_slot_coefficient": {
-                "quantity": 32.193827130522266,
-                "unit": "percent"
-            },
-            "blockchain_start_time": "1872-11-01T19:00:00Z",
-            "decentralization_level": {
-                "quantity": 87.56,
-                "unit": "percent"
-            },
-            "desired_pool_number": 1,
-            "epoch_length": {
-                "quantity": 0,
-                "unit": "slot"
-            },
-            "eras": {
-                "allegra": null,
-                "alonzo": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1882-05-12T08:15:38.483562495815Z"
-                },
-                "babbage": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1865-06-16T02:26:50Z"
-                },
-                "byron": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1865-10-21T16:55:10Z"
-                },
-                "conway": null,
-                "dijkstra": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1870-10-12T20:44:22Z"
-                },
-                "mary": null,
-                "shelley": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1870-10-04T21:00:00Z"
-                }
-            },
-            "execution_unit_prices": {
-                "memory_unit_price": 0,
-                "step_price": 1
-            },
-            "genesis_block_hash": "2347e809650a10790d2c1c29228f4b2b1d346b1507d35600735e2d21e4a7483c",
-            "maximum_collateral_input_count": 1,
-            "maximum_token_bundle_size": {
-                "quantity": 2,
-                "unit": "byte"
-            },
-            "minimum_collateral_percentage": 0,
-            "security_parameter": {
                 "quantity": 1,
-                "unit": "block"
-            },
-            "slot_length": {
-                "quantity": 5368,
-                "unit": "second"
-            }
-        },
-        {
-            "active_slot_coefficient": {
-                "quantity": 36.43102091750647,
-                "unit": "percent"
-            },
-            "blockchain_start_time": "1904-07-30T00:43:53Z",
-            "decentralization_level": {
-                "quantity": 56.69,
-                "unit": "percent"
-            },
-            "desired_pool_number": 2,
-            "epoch_length": {
-                "quantity": 2,
-                "unit": "slot"
-            },
-            "eras": {
-                "allegra": null,
-                "alonzo": null,
-                "babbage": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1871-08-19T03:00:00Z"
-                },
-                "byron": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1866-06-26T07:00:00Z"
-                },
-                "conway": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1879-12-22T00:24:03.488728706946Z"
-                },
-                "dijkstra": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1891-08-05T05:00:00Z"
-                },
-                "mary": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1859-01-20T04:48:11.513183502366Z"
-                },
-                "shelley": null
-            },
-            "genesis_block_hash": "7f1165fd1d0b7224292f91470a625d897fb64832963f213d135a1a60fd374b71",
-            "maximum_collateral_input_count": 0,
-            "maximum_token_bundle_size": {
-                "quantity": 2,
-                "unit": "byte"
-            },
-            "minimum_collateral_percentage": 0,
-            "security_parameter": {
-                "quantity": 0,
-                "unit": "block"
-            },
-            "slot_length": {
-                "quantity": 6659,
-                "unit": "second"
-            }
-        },
-        {
-            "active_slot_coefficient": {
-                "quantity": 22.384280327289254,
-                "unit": "percent"
-            },
-            "blockchain_start_time": "1867-03-30T21:21:05.209596822308Z",
-            "decentralization_level": {
-                "quantity": 50.19,
-                "unit": "percent"
-            },
-            "desired_pool_number": 0,
-            "epoch_length": {
-                "quantity": 0,
                 "unit": "slot"
             },
             "eras": {
                 "allegra": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1907-03-05T13:49:57.505937621398Z"
+                    "epoch_number": 0,
+                    "epoch_start_time": "1863-07-13T10:00:00Z"
                 },
                 "alonzo": {
                     "epoch_number": 1,
-                    "epoch_start_time": "1892-04-20T05:46:14Z"
+                    "epoch_start_time": "1905-02-06T12:00:00Z"
                 },
                 "babbage": {
                     "epoch_number": 0,
-                    "epoch_start_time": "1876-06-01T21:00:00Z"
+                    "epoch_start_time": "1859-10-31T17:31:08Z"
                 },
                 "byron": null,
                 "conway": {
                     "epoch_number": 1,
-                    "epoch_start_time": "1867-01-26T18:46:41.638192796945Z"
+                    "epoch_start_time": "1894-04-11T17:33:33Z"
                 },
                 "dijkstra": {
                     "epoch_number": 1,
-                    "epoch_start_time": "1860-12-10T21:59:21.783428589398Z"
+                    "epoch_start_time": "1906-09-28T10:36:57Z"
                 },
                 "mary": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1870-08-28T11:00:00Z"
+                    "epoch_number": 0,
+                    "epoch_start_time": "1865-06-25T21:48:04.400335601504Z"
                 },
                 "shelley": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1873-10-03T01:58:18Z"
+                    "epoch_number": 0,
+                    "epoch_start_time": "1876-03-31T19:37:33.687670574968Z"
                 }
-            },
-            "genesis_block_hash": "22386907ca7820b0ab75525a14360b3808ba5d4005da28215607084217453401",
-            "maximum_collateral_input_count": 2,
-            "maximum_token_bundle_size": {
-                "quantity": 2,
-                "unit": "byte"
-            },
-            "minimum_collateral_percentage": 1,
-            "security_parameter": {
-                "quantity": 2,
-                "unit": "block"
-            },
-            "slot_length": {
-                "quantity": 507,
-                "unit": "second"
-            }
-        },
-        {
-            "active_slot_coefficient": {
-                "quantity": 73.77405509516,
-                "unit": "percent"
-            },
-            "blockchain_start_time": "1873-09-19T21:00:00Z",
-            "decentralization_level": {
-                "quantity": 15.08,
-                "unit": "percent"
-            },
-            "desired_pool_number": 1,
-            "epoch_length": {
-                "quantity": 2,
-                "unit": "slot"
-            },
-            "eras": {
-                "allegra": null,
-                "alonzo": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1862-03-08T19:37:52.22684963577Z"
-                },
-                "babbage": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1866-07-01T18:45:20.853825943977Z"
-                },
-                "byron": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1890-02-02T00:10:29.054272298202Z"
-                },
-                "conway": null,
-                "dijkstra": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1907-04-11T03:45:40Z"
-                },
-                "mary": null,
-                "shelley": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1889-01-07T18:53:39Z"
-                }
-            },
-            "genesis_block_hash": "386568773a62ed2a6b0d587f537b21b21c4d5aef26bb1e5f916521655d6c0d38",
-            "maximum_collateral_input_count": 2,
-            "maximum_token_bundle_size": {
-                "quantity": 2,
-                "unit": "byte"
-            },
-            "minimum_collateral_percentage": 1,
-            "security_parameter": {
-                "quantity": 2,
-                "unit": "block"
-            },
-            "slot_length": {
-                "quantity": 6379,
-                "unit": "second"
-            }
-        },
-        {
-            "active_slot_coefficient": {
-                "quantity": 14.884425314352912,
-                "unit": "percent"
-            },
-            "blockchain_start_time": "1881-12-27T02:00:00Z",
-            "decentralization_level": {
-                "quantity": 95.52,
-                "unit": "percent"
-            },
-            "desired_pool_number": 1,
-            "epoch_length": {
-                "quantity": 1,
-                "unit": "slot"
-            },
-            "eras": {
-                "allegra": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1881-09-17T00:08:51Z"
-                },
-                "alonzo": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1894-07-17T12:42:14.925659227496Z"
-                },
-                "babbage": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1886-07-31T23:00:00Z"
-                },
-                "byron": {
-                    "epoch_number": 0,
-                    "epoch_start_time": "1904-05-31T02:31:10Z"
-                },
-                "conway": null,
-                "dijkstra": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1907-11-15T07:53:31Z"
-                },
-                "mary": {
-                    "epoch_number": 1,
-                    "epoch_start_time": "1860-08-01T12:51:24Z"
-                },
-                "shelley": null
             },
             "execution_unit_prices": {
                 "memory_unit_price": 1,
-                "step_price": 0.5
+                "step_price": 0
             },
-            "genesis_block_hash": "893b00514e5f0021434b0b353f57b37e302bba570f3d5a77434c54284c5e9727",
+            "genesis_block_hash": "7d438e68373157882392242c04d3162460570121171b614b3d0968be51067f74",
+            "maximum_block_body_size": {
+                "quantity": 2,
+                "unit": "byte"
+            },
             "maximum_collateral_input_count": 2,
             "maximum_token_bundle_size": {
                 "quantity": 1,
                 "unit": "byte"
             },
-            "minimum_collateral_percentage": 1,
+            "minimum_collateral_percentage": 0,
             "security_parameter": {
                 "quantity": 1,
                 "unit": "block"
             },
             "slot_length": {
-                "quantity": 6143,
+                "quantity": 6725,
                 "unit": "second"
             }
         }
     ],
-    "seed": -101111394
+    "seed": 1481281030
 }

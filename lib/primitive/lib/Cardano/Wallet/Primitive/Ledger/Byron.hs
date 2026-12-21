@@ -171,6 +171,8 @@ mainnetNetworkParameters =
                   maximumCollateralInputCount = 0
                 , minimumCollateralPercentage = 0
                 , executionUnitPrices = Nothing
+                , -- Byron limits the size of the whole block, not of its body:
+                  maximumBlockBodySize = Nothing
                 }
         }
 
@@ -315,6 +317,8 @@ protocolParametersFromPP eraInfo pp =
           maximumCollateralInputCount = 0
         , minimumCollateralPercentage = 0
         , executionUnitPrices = Nothing
+        , -- Byron limits the size of the whole block, not of its body:
+          maximumBlockBodySize = Nothing
         }
   where
     fromBound (Bound _relTime _slotNo (O.EpochNo e) _) =

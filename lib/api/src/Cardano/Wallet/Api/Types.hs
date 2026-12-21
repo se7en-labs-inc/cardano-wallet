@@ -1512,6 +1512,7 @@ data ApiNetworkParameters = ApiNetworkParameters
     , maximumCollateralInputCount :: !Word16
     , minimumCollateralPercentage :: !Natural
     , executionUnitPrices :: !(Maybe ExecutionUnitPrices)
+    , maximumBlockBodySize :: !(Maybe (Quantity "byte" Natural))
     }
     deriving (Eq, Generic, Show)
     deriving (FromJSON, ToJSON) via DefaultRecord ApiNetworkParameters
@@ -1586,6 +1587,8 @@ toApiNetworkParameters (NetworkParameters gp sp pp) toEpochInfo = do
                                 . #unTxSize
                            )
             , executionUnitPrices = view #executionUnitPrices pp
+            , maximumBlockBodySize =
+                fmap fromIntegral <$> view #maximumBlockBodySize pp
             }
 
 -- | This type is used in URLs where there is a '*' in place of a pool id,

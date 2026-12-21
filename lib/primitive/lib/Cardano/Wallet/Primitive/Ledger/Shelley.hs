@@ -133,6 +133,7 @@ import Cardano.Ledger.Api
     ( ppCollateralPercentageL
     , ppDL
     , ppKeyDepositL
+    , ppMaxBBSizeL
     , ppMaxCollateralInputsL
     , ppMaxTxExUnitsL
     , ppMaxTxSizeL
@@ -526,6 +527,7 @@ fromShelleyPParams eraInfo pp =
           maximumCollateralInputCount = 0
         , minimumCollateralPercentage = 0
         , executionUnitPrices = Nothing
+        , maximumBlockBodySize = maximumBlockBodySizeFromPParams pp
         }
 
 fromAllegraPParams
@@ -548,6 +550,7 @@ fromAllegraPParams eraInfo pp =
           maximumCollateralInputCount = 0
         , minimumCollateralPercentage = 0
         , executionUnitPrices = Nothing
+        , maximumBlockBodySize = maximumBlockBodySizeFromPParams pp
         }
 
 fromMaryPParams
@@ -570,6 +573,7 @@ fromMaryPParams eraInfo pp =
           maximumCollateralInputCount = 0
         , minimumCollateralPercentage = 0
         , executionUnitPrices = Nothing
+        , maximumBlockBodySize = maximumBlockBodySizeFromPParams pp
         }
 
 fromBoundToEpochNo :: Bound -> W.EpochNo
@@ -599,6 +603,7 @@ fromAlonzoPParams eraInfo pp =
             fromIntegral $ pp ^. ppCollateralPercentageL
         , executionUnitPrices =
             Just $ executionUnitPricesFromPParams pp
+        , maximumBlockBodySize = maximumBlockBodySizeFromPParams pp
         }
 
 fromBabbagePParams
@@ -625,6 +630,7 @@ fromBabbagePParams eraInfo pp =
             fromIntegral $ pp ^. ppCollateralPercentageL
         , executionUnitPrices =
             Just $ executionUnitPricesFromPParams pp
+        , maximumBlockBodySize = maximumBlockBodySizeFromPParams pp
         }
 
 fromDijkstraPParams
@@ -651,6 +657,7 @@ fromDijkstraPParams eraInfo pp =
         , minimumCollateralPercentage =
             fromIntegral $ pp ^. ppCollateralPercentageL
         , executionUnitPrices = Just $ executionUnitPricesFromPParams pp
+        , maximumBlockBodySize = maximumBlockBodySizeFromPParams pp
         }
 
 fromConwayPParams
@@ -677,6 +684,7 @@ fromConwayPParams eraInfo pp =
         , minimumCollateralPercentage =
             fromIntegral $ pp ^. ppCollateralPercentageL
         , executionUnitPrices = Just $ executionUnitPricesFromPParams pp
+        , maximumBlockBodySize = maximumBlockBodySizeFromPParams pp
         }
 
 -- | Extract the current network decentralization level from the given set of
@@ -744,6 +752,12 @@ desiredNumberOfStakePoolsFromPParams pp =
 stakeKeyDepositFromPParams
     :: Ledger.EraPParams era => Ledger.PParams era -> W.Coin
 stakeKeyDepositFromPParams = toWalletCoin . view ppKeyDepositL
+
+maximumBlockBodySizeFromPParams
+    :: Ledger.EraPParams era
+    => Ledger.PParams era
+    -> Maybe (Quantity "byte" Word32)
+maximumBlockBodySizeFromPParams = Just . Quantity . view ppMaxBBSizeL
 
 slottingParametersFromGenesis
     :: ShelleyGenesis -> W.SlottingParameters

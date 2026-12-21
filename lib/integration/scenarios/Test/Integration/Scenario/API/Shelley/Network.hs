@@ -137,6 +137,10 @@ spec = describe "SHELLEY_NETWORK" $ do
               , expectField
                     #maximumTokenBundleSize
                     (`shouldBe` Quantity 5000)
+              , -- maxBlockBodySize from the local cluster's Shelley genesis
+                expectField
+                    #maximumBlockBodySize
+                    (`shouldBe` Just (Quantity 239857))
               , checkExecutionUnitPricesPresence
                     (_mainEra ctx)
               ]

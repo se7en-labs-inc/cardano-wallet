@@ -857,6 +857,7 @@ instance Arbitrary ProtocolParameters where
             <:> shrink
             <:> shrink
             <:> shrink
+            <:> shrink
             <:> Nil
     arbitrary =
         ProtocolParameters
@@ -867,6 +868,7 @@ instance Arbitrary ProtocolParameters where
             <*> arbitrary
             <*> genMaximumCollateralInputCount
             <*> genMinimumCollateralPercentage
+            <*> arbitrary
             <*> arbitrary
       where
         genMaximumCollateralInputCount :: Gen Word16

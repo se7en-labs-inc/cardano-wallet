@@ -25,7 +25,9 @@ import Cardano.Ledger.Alonzo.Scripts
 import Cardano.Ledger.Api
     ( ConwayEra
     , DijkstraEra
+    , referenceInputsTxBodyL
     , referenceScriptTxOutL
+    , treasuryDonationTxBodyL
     )
 import Cardano.Ledger.Dijkstra.Scripts
     ( pattern RequireGuard
@@ -71,6 +73,9 @@ import Cardano.Wallet.Primitive.Types.Tx
 import Cardano.Wallet.Primitive.Types.Tx.Gen
     ( genTx
     , shrinkTx
+    )
+import Cardano.Wallet.Primitive.Types.Tx.SealedTx
+    ( dijkstraFieldsNotDecoded
     )
 import Cardano.Wallet.Primitive.Types.Tx.TxIn
     ( TxId
@@ -175,6 +180,9 @@ spec = do
         prop
             "sealedTxFromBytes - refuses a Dijkstra guard script"
             prop_sealedTxRefusesGuardScript
+        prop
+            "dijkstraFieldsNotDecoded - names the fields decoding leaves out"
+            prop_dijkstraFieldsNotDecoded
 
     describe "Transformations" $ do
         describe "txMapAssetIds" $ do
@@ -380,6 +388,41 @@ prop_sealedTxRefusesGuardScript =
         tx
             & L.bodyTxL . L.outputsTxBodyL
                 %~ fmap (referenceScriptTxOutL .~ L.SJust script)
+
+-- | A Dijkstra transaction with inputs, outputs and a fee alone carries no
+-- field that decoding leaves out. Each field added to it is named.
+prop_dijkstraFieldsNotDecoded :: Property
+prop_dijkstraFieldsNotDecoded =
+    forAll genBodyFields $ \fields ->
+        forAll genDirectDeposits $ \deposits ->
+            forAll arbitrary $ \(reference :: L.TxIn) ->
+                let plain = Read.unTx (mkLedgerTx @DijkstraEra fields)
+                    withDeposits =
+                        plain
+                            & L.bodyTxL . directDepositsTxBodyL .~ deposits
+                    subTx :: L.Tx L.SubTx DijkstraEra
+                    subTx = L.mkBasicTx L.mkBasicTxBody
+                    withSubTx =
+                        plain
+                            & L.bodyTxL . subTransactionsTxBodyL
+                                .~ OMap.fromFoldable [subTx]
+                    withDonation =
+                        plain
+                            & L.bodyTxL . treasuryDonationTxBodyL .~ L.Coin 1
+                    withReference =
+                        withDeposits
+                            & L.bodyTxL . referenceInputsTxBodyL
+                                .~ Set.singleton reference
+                    named (tx :: L.Tx L.TopTx DijkstraEra) =
+                        dijkstraFieldsNotDecoded (Read.Tx tx)
+                in  conjoin
+                        [ named plain === []
+                        , named withDeposits === ["direct deposits"]
+                        , named withSubTx === ["sub-transactions"]
+                        , named withDonation === ["a treasury donation"]
+                        , named withReference
+                            === ["reference inputs", "direct deposits"]
+                        ]
 
 sealedTxEraAndBytes :: SealedTx -> (EraValue Read.Era, ByteString)
 sealedTxEraAndBytes sealed = (sealedTxEra sealed, serialisedTx sealed)

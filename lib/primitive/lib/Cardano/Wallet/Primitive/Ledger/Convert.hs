@@ -24,6 +24,7 @@ module Cardano.Wallet.Primitive.Ledger.Convert
     , toLedgerAssetName
     , toLedgerTokenQuantity
     , toLedgerTimelockScript
+    , toLedgerNativeScript
     , toLedgerDelegatee
     , toLedgerDRep
     , toPlutusScriptInfo
@@ -546,7 +547,19 @@ toLedgerTimelockScript
        )
     => Script KeyHash
     -> Scripts.Timelock era
-toLedgerTimelockScript s = case s of
+toLedgerTimelockScript = toLedgerNativeScript
+
+-- | Convert a wallet script to the native script of an era from Allegra on.
+--
+-- The script is built from the constructors every such era shares, so for a
+-- given wallet script the Conway 'Scripts.Timelock' and the Dijkstra native
+-- script have the same encoding and the same hash.
+toLedgerNativeScript
+    :: forall era
+     . Scripts.AllegraEraScript era
+    => Script KeyHash
+    -> LCore.NativeScript era
+toLedgerNativeScript s = case s of
     RequireSignatureOf (KeyHash _ keyhash) ->
         case hashFromBytes keyhash of
             Just h -> Scripts.RequireSignature (Ledger.KeyHash h)
@@ -554,15 +567,15 @@ toLedgerTimelockScript s = case s of
     RequireAllOf contents ->
         Scripts.RequireAllOf
             $ StrictSeq.fromList
-            $ map toLedgerTimelockScript contents
+            $ map toLedgerNativeScript contents
     RequireAnyOf contents ->
         Scripts.RequireAnyOf
             $ StrictSeq.fromList
-            $ map toLedgerTimelockScript contents
+            $ map toLedgerNativeScript contents
     RequireSomeOf num contents ->
         Scripts.RequireMOf (convertRequired num)
             $ StrictSeq.fromList
-            $ map toLedgerTimelockScript contents
+            $ map toLedgerNativeScript contents
     ActiveUntilSlot slot ->
         Scripts.RequireTimeExpire
             (convertSlotNo slot)
@@ -576,7 +589,7 @@ toLedgerTimelockScript s = case s of
         err =
             error
                 $ unwords
-                    [ "toLedgerTimelockScript:"
+                    [ "toLedgerNativeScript:"
                     , "Unexpected out of bounds SlotNo"
                     , show x
                     ]
@@ -587,7 +600,7 @@ toLedgerTimelockScript s = case s of
         err =
             error
                 $ unwords
-                    [ "toLedgerTimelockScript:"
+                    [ "toLedgerNativeScript:"
                     , "Unexpected out of bounds RequireSomeOf count"
                     , show x
                     ]

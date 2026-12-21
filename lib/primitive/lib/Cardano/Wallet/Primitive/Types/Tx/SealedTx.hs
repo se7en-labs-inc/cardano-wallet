@@ -27,6 +27,7 @@ module Cardano.Wallet.Primitive.Types.Tx.SealedTx
     , unsafeSealedTxFromBytes
     , SerialisedTx (..)
     , sealedTxWitnessCount
+    , dijkstraFieldsNotDecoded
     , persistSealedTx
     , unPersistSealedTx
 
@@ -44,20 +45,38 @@ import Cardano.Ledger.Alonzo.Scripts
     ( AlonzoScript (..)
     )
 import Cardano.Ledger.Api
-    ( addrTxWitsL
+    ( DirectDeposits (..)
+    , VotingProcedures (..)
+    , addrTxWitsL
     , bodyTxL
     , bootAddrTxWitsL
     , collateralReturnTxBodyL
+    , currentTreasuryValueTxBodyL
+    , networkIdTxBodyL
     , outputsTxBodyL
+    , proposalProceduresTxBodyL
+    , referenceInputsTxBodyL
     , referenceScriptTxOutL
+    , scriptIntegrityHashTxBodyL
     , scriptTxWitsL
+    , totalCollateralTxBodyL
+    , treasuryDonationTxBodyL
+    , votingProceduresTxBodyL
     , witsTxL
     )
 import Cardano.Ledger.Binary
     ( DecoderError (DecoderErrorCustom)
     )
+import Cardano.Ledger.Dijkstra.Scripts
+    ( AccountBalanceIntervals (..)
+    )
 import Cardano.Ledger.Dijkstra.TxBody
-    ( subTransactionsTxBodyL
+    ( accountBalanceIntervalsTxBodyL
+    , directDepositsTxBodyL
+    , guardsTxBodyL
+    , requiredTopLevelGuardsTxBodyL
+    , startingAccountBalanceIntervalsTxBodyL
+    , subTransactionsTxBodyL
     )
 import Cardano.Ledger.Shelley.Scripts
     ( pattern RequireAllOf
@@ -353,6 +372,65 @@ dijkstraScriptsRepresentable (Read.Tx tx) =
         RequireTimeExpire _ -> True
         RequireTimeStart _ -> True
         _ -> False
+
+-- | The names of the body fields that a Dijkstra transaction carries and that
+-- the wallet leaves out when it decodes a transaction for a client.
+--
+-- The wallet reports the inputs, the collateral inputs, the outputs, the
+-- certificates, the withdrawals, the fee, the validity interval, the mint and
+-- the metadata. Every other field of a Dijkstra body is listed here.
+dijkstraFieldsNotDecoded :: Read.Tx Dijkstra -> [Text]
+dijkstraFieldsNotDecoded (Read.Tx tx) =
+    [ name
+    | (name, True) <-
+        [ ("reference inputs", present (body ^. referenceInputsTxBodyL))
+        , ("a collateral return", present (body ^. collateralReturnTxBodyL))
+        , ("a total collateral", present (body ^. totalCollateralTxBodyL))
+        ,
+            ( "a script integrity hash"
+            , present (body ^. scriptIntegrityHashTxBodyL)
+            )
+        , ("a network id", present (body ^. networkIdTxBodyL))
+        ,
+            ( "votes on governance actions"
+            , present (unVotingProcedures (body ^. votingProceduresTxBodyL))
+            )
+        , ("governance proposals", present (body ^. proposalProceduresTxBodyL))
+        ,
+            ( "a current treasury value"
+            , present (body ^. currentTreasuryValueTxBodyL)
+            )
+        , ("a treasury donation", body ^. treasuryDonationTxBodyL /= mempty)
+        , ("guards", present (body ^. guardsTxBodyL))
+        , ("sub-transactions", present (body ^. subTransactionsTxBodyL))
+        ,
+            ( "required top-level guards"
+            , present (body ^. requiredTopLevelGuardsTxBodyL)
+            )
+        ,
+            ( "direct deposits"
+            , present (unDirectDeposits (body ^. directDepositsTxBodyL))
+            )
+        ,
+            ( "account balance intervals"
+            , present
+                ( unAccountBalanceIntervals
+                    (body ^. accountBalanceIntervalsTxBodyL)
+                )
+            )
+        ,
+            ( "starting account balance intervals"
+            , present
+                ( unAccountBalanceIntervals
+                    (body ^. startingAccountBalanceIntervalsTxBodyL)
+                )
+            )
+        ]
+    ]
+  where
+    body = tx ^. bodyTxL
+    present :: Foldable f => f a -> Bool
+    present = not . F.null
 
 -- | Deserialise a transaction to construct a
 -- 'SealedTx'.

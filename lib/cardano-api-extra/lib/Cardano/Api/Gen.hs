@@ -1224,6 +1224,10 @@ genUnsignedQuantity = do
 
 genTxOutValue :: CardanoEra era -> Gen (TxOutValue era)
 genTxOutValue era = case era of
+    DijkstraEra ->
+        TxOutValueShelleyBased ShelleyBasedEraDijkstra
+            . Api.toLedgerValue @Api.DijkstraEra MaryEraOnwardsDijkstra
+            <$> genValueForTxOut
     ConwayEra ->
         TxOutValueShelleyBased ShelleyBasedEraConway
             . Api.toLedgerValue @ConwayEra MaryEraOnwardsConway

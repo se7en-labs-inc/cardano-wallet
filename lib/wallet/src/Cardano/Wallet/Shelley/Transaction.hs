@@ -38,6 +38,7 @@ module Cardano.Wallet.Shelley.Transaction
     , txConstraints
     , mkUnsignedTransaction
     , withSealedTxRecentEra
+    , checkSealedTxForSigning
 
       -- * Internals
     , TxPayload (..)
@@ -90,6 +91,8 @@ import Cardano.Binary
     )
 import Cardano.Ledger.Core
     ( TxCert
+    , extractHash
+    , hashAnnotated
     )
 import Cardano.Wallet.Address.Derivation
     ( RewardAccount (..)
@@ -161,6 +164,9 @@ import Cardano.Wallet.Primitive.Types.Tx.Constraints
     , TxSize (..)
     , txOutMaxCoin
     )
+import Cardano.Wallet.Primitive.Types.Tx.SealedTx
+    ( dijkstraFieldsNotDecoded
+    )
 import Cardano.Wallet.Primitive.Types.Tx.TxExtended
     ( TxExtended (..)
     )
@@ -187,6 +193,7 @@ import Cardano.Wallet.Transaction
     ( AnyExplicitScript (..)
     , AnyScript (..)
     , ErrMkTransaction (..)
+    , ErrSignTx (..)
     , PreSelection (..)
     , ScriptSource
     , SelectionOf (..)
@@ -597,6 +604,39 @@ withSealedTxRecentEra preferredLatestEra sealedTx f =
             _ ->
                 Nothing
 
+-- | Refuse to sign a transaction supplied by a client when it holds something
+-- that the wallet does not show the client on decoding it, given the era the
+-- wallet writes transactions in. Every request to sign a supplied transaction
+-- passes this check.
+--
+-- The transaction is read as the signer reads it. When the wallet writes in an
+-- era before Dijkstra, a transaction that can be read only as Dijkstra holds a
+-- field that era does not have, and is refused.
+--
+-- When the wallet writes in Dijkstra, a transaction is refused when it carries
+-- a field that decoding leaves out, or when Dijkstra cannot read it. The
+-- signature covers the body alone, so a body whose @is_valid@ flag is false,
+-- which Dijkstra does not read, could be submitted with the flag true after it
+-- is signed.
+checkSealedTxForSigning
+    :: Read.EraValue Read.Era
+    -- ^ The era the wallet writes transactions in.
+    -> SealedTx
+    -> Either ErrSignTx ()
+checkSealedTxForSigning writeEra sealedTx =
+    case readSealedTxIdeallyNoLaterThan writeEra sealedTx of
+        Read.EraValue (tx :: Read.Tx era) -> case Read.theEra @era of
+            Read.Dijkstra
+                | not writesDijkstra -> Left ErrSignTxDijkstraOnly
+                | otherwise -> case dijkstraFieldsNotDecoded tx of
+                    [] -> Right ()
+                    fields -> Left $ ErrSignTxFieldsNotDecoded fields
+            _
+                | writesDijkstra -> Left ErrSignTxNotDijkstra
+                | otherwise -> Right ()
+  where
+    writesDijkstra = writeEra == Read.EraValue Read.Dijkstra
+
 readSealedTxIdeallyNoLaterThan
     :: Read.EraValue Read.Era
     -> SealedTx
@@ -889,8 +929,7 @@ mkByronWitness
         era = Write.recentEra @era
         txHash = case era of
             RecentEraConway -> Crypto.castHash $ Crypto.hashWith serialize' body
-            RecentEraDijkstra ->
-                error "mkByronWitness: Dijkstra era not yet supported"
+            RecentEraDijkstra -> extractHash $ hashAnnotated body
 
         unencrypt (xprv, pwd) =
             CC.SigningKey

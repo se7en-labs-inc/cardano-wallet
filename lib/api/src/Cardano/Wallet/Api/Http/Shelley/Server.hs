@@ -696,6 +696,7 @@ import Cardano.Wallet.Registry
     )
 import Cardano.Wallet.Shelley.Transaction
     ( TxWitnessTag
+    , checkSealedTxForSigning
     )
 import Cardano.Wallet.Shelley.Transaction.Ledger
     ( sealWriteTx
@@ -2558,14 +2559,16 @@ signTransaction ctx (ApiT wid) body = do
             db = wrk ^. W.dbLayer @IO @s
             tl = wrk ^. W.transactionLayer @k
             nl = wrk ^. W.networkLayer
+            sealedTxIn = body ^. #transaction . #getApiT
+        era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra nl
+        either (throwE . ErrWitnessTxSignTx) pure
+            $ checkSealedTxForSigning era sealedTxIn
         db & \W.DBLayer{atomically, readCheckpoint} ->
             W.withRootKey @s nullTracer db wid pwd ErrWitnessTxWithRootKey
                 $ \case
                     W.RootKeyAccessV2 ekey _mPayload userPwd -> do
                         cp <- lift $ atomically readCheckpoint
-                        era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra nl
-                        let sealedTxIn = body ^. #transaction . #getApiT
-                            utxo = totalUTxO mempty cp
+                        let utxo = totalUTxO mempty cp
                         mSigned <-
                             liftIO
                                 $ signTransactionV2
@@ -2600,8 +2603,6 @@ signTransaction ctx (ApiT wid) body = do
                                 $ \flavor ->
                                     toWitnessCountCtx flavor (getState cp)
 
-                        era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra nl
-                        let sealedTx = body ^. #transaction . #getApiT
                         pure
                             $ W.signTransaction
                                 (keyFlavorFromState @s)
@@ -2613,7 +2614,7 @@ signTransaction ctx (ApiT wid) body = do
                                 (RootCredentials rootK pwdP)
                                 utxo
                                 accIxForStakingM
-                                sealedTx
+                                sealedTxIn
 
     -- TODO: The body+witnesses seem redundant with the sealedTx already. What's
     -- the use-case for having them provided separately? In the end, the client

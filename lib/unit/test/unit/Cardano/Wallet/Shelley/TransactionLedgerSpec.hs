@@ -136,6 +136,7 @@ import Cardano.Ledger.Core
     , hashTxAuxData
     , metadataTxAuxDataL
     , mkBasicTxAuxData
+    , originalBytes
     )
 import Cardano.Ledger.MempoolTx.Internal
     ( MempoolTx (UnsafeMkMempoolTx)
@@ -333,6 +334,7 @@ import Cardano.Wallet.Shelley.Transaction.Ledger
     )
 import Cardano.Wallet.Shelley.TransactionSpecSupport
     ( checkSubsetOf
+    , dijkstraMempoolHexOfConway
     , guardKeyHash
     , setRequiredSigners
     , withLedgerTx
@@ -443,7 +445,6 @@ import Test.Hspec
     , Spec
     , describe
     , it
-    , pendingWith
     , shouldBe
     , shouldSatisfy
     )
@@ -497,6 +498,8 @@ import qualified Cardano.Address.Crypto.Wallet as CC
 import qualified Cardano.Api as Cardano
 import qualified Cardano.Balance.Tx.Eras as Write
     ( Conway
+    , Dijkstra
+    , IsRecentEra
     , RecentEra (RecentEraConway, RecentEraDijkstra)
     )
 import qualified Cardano.Balance.Tx.Primitive as BT
@@ -559,39 +562,35 @@ spec = describe "TransactionSpec" $ do
     describe "Sign transaction" $ do
         -- TODO [ADP-2849] The implementation must be restricted to work only in
         -- 'RecentEra's, not just the tests.
-        spec_forAllRecentErasPendingConway
+        spec_forAllRecentEras
             "signTransaction adds reward account witness when necessary"
             prop_signTransaction_addsRewardAccountKey
-        spec_forAllRecentErasPendingConway
+        spec_forAllRecentEras
             "signTransaction adds extra key witnesses when necessary"
             prop_signTransaction_addsExtraKeyWitnesses
-        spec_forAllRecentErasPendingConway
+        spec_forAllRecentEras
             "signTransaction adds tx in witnesses when necessary"
             prop_signTransaction_addsTxInWitnesses
-        spec_forAllRecentErasPendingConway
+        spec_forAllRecentEras
             "signTransaction adds collateral witnesses when necessary"
             prop_signTransaction_addsTxInCollateralWitnesses
-        spec_forAllRecentErasPendingConway
+        spec_forAllRecentEras
             "signTransaction never removes witnesses"
             prop_signTransaction_neverRemovesWitnesses
-        spec_forAllRecentErasPendingConway
+        spec_forAllRecentEras
             "signTransaction never changes tx body"
             prop_signTransaction_neverChangesTxBody
-        spec_forAllRecentErasPendingConway
+        spec_forAllRecentEras
             "signTransaction preserves script integrity"
             prop_signTransaction_preservesScriptIntegrity
 
-spec_forAllRecentErasPendingConway
+spec_forAllRecentEras
     :: Testable prop => String -> (AnyRecentEra -> prop) -> Spec
-spec_forAllRecentErasPendingConway description p =
+spec_forAllRecentEras description p =
     describe description
         $ forAllRecentEras
         $ \(AnyRecentEra recentEra) ->
-            case recentEra of
-                Write.RecentEraConway ->
-                    it (show recentEra) $ property $ p (AnyRecentEra recentEra)
-                Write.RecentEraDijkstra ->
-                    it (show recentEra) $ pendingWith "TODO: Dijkstra"
+            it (show recentEra) $ property $ p (AnyRecentEra recentEra)
 
 instance Arbitrary SealedTx where
     arbitrary = sealedTxFromCardano <$> genTx
@@ -1087,6 +1086,7 @@ prop_signTransaction_preservesScriptIntegrity
 forAllRecentEras :: (AnyRecentEra -> Spec) -> Spec
 forAllRecentEras eraSpec = do
     eraSpec (AnyRecentEra RecentEraConway)
+    eraSpec (AnyRecentEra RecentEraDijkstra)
 
 allEras :: [(Int, AnyCardanoEra)]
 allEras =
@@ -1161,25 +1161,13 @@ feeEstimationRegressionSpec (AnyRecentEra (_era :: RecentEra era)) =
                     )
 
 binaryCalculationsSpec :: AnyRecentEra -> Spec
-binaryCalculationsSpec (AnyRecentEra era) =
-    case era of
-        RecentEraConway -> binaryCalculationsSpec' era
-        RecentEraDijkstra ->
-            describe "binaryCalculationsSpec"
-                $ it "Dijkstra"
-                $ pendingWith "TODO: Dijkstra"
+binaryCalculationsSpec (AnyRecentEra era) = binaryCalculationsSpec' era
 
 ledgerMintPlumbingSpec :: AnyRecentEra -> Spec
-ledgerMintPlumbingSpec (AnyRecentEra era) =
-    case era of
-        RecentEraConway -> ledgerMintPlumbingSpec' era
-        RecentEraDijkstra ->
-            describe "ledgerMintPlumbingSpec"
-                $ it "Dijkstra"
-                $ pendingWith "TODO: Dijkstra"
+ledgerMintPlumbingSpec (AnyRecentEra era) = ledgerMintPlumbingSpec' era
 
 ledgerMintPlumbingSpec'
-    :: RecentEra Write.Conway -> Spec
+    :: Write.IsRecentEra era => RecentEra era -> Spec
 ledgerMintPlumbingSpec' era =
     describe ("ledger mint plumbing - " +|| era ||+ "") $ do
         it "buildLedgerTx writes the explicit mint value"
@@ -1294,15 +1282,11 @@ ledgerMintPlumbingSpec' era =
 --------------------------------------------------------------------------------
 
 ledgerScriptWitnessParitySpec :: AnyRecentEra -> Spec
-ledgerScriptWitnessParitySpec (AnyRecentEra era) = case era of
-    RecentEraConway -> ledgerScriptWitnessParitySpec' era
-    RecentEraDijkstra ->
-        describe "ledger script-witness parity"
-            $ it "Dijkstra"
-            $ pendingWith "TODO: Dijkstra"
+ledgerScriptWitnessParitySpec (AnyRecentEra era) =
+    ledgerScriptWitnessParitySpec' era
 
 ledgerScriptWitnessParitySpec'
-    :: RecentEra Write.Conway -> Spec
+    :: Write.IsRecentEra era => RecentEra era -> Spec
 ledgerScriptWitnessParitySpec' eraW =
     describe ("ledger script-witness parity - " +|| eraW ||+ "") $ do
         it "1. native-script input" $ do
@@ -1474,18 +1458,19 @@ parityFee = Coin 200_000
 -- | Build the body via mkUnsignedTx, which (like 'buildNewParityTx') yields
 -- a ledger 'Write.Tx Write.Conway' directly since #5411.
 buildLegacyParityTx
-    :: RecentEra Write.Conway
+    :: Write.IsRecentEra era
+    => RecentEra era
     -> SelectionOf TxOut
     -> ScriptWitnesses
     -> ScriptParityCtx
-    -> Write.Tx Write.Conway
-buildLegacyParityTx _eraW sel ws ctx =
+    -> Write.Tx era
+buildLegacyParityTx eraW sel ws ctx =
     let networkId = Cardano.Mainnet
         certsLedger = case ctxDelegation ctx of
             Nothing -> []
             Just (cred, depositM, action) ->
                 certificateFromDelegationActionLedger
-                    Write.RecentEraConway
+                    eraW
                     cred
                     depositM
                     action
@@ -1517,11 +1502,12 @@ buildLegacyParityTx _eraW sel ws ctx =
 
 -- | Build the new ledger body via buildLedgerTx (extended with ScriptWitnesses).
 buildNewParityTx
-    :: RecentEra Write.Conway
+    :: Write.IsRecentEra era
+    => RecentEra era
     -> SelectionOf TxOut
     -> ScriptWitnesses
     -> ScriptParityCtx
-    -> Write.Tx Write.Conway
+    -> Write.Tx era
 buildNewParityTx eraW sel ws ctx =
     let certs = case ctxDelegation ctx of
             Nothing -> []
@@ -1555,8 +1541,12 @@ mintBurnFromMintingSources
     -> (TokenMap.TokenMap, TokenMap.TokenMap)
 mintBurnFromMintingSources mint burn _ = (mint, burn)
 
+-- | Both builders agree in the given era, and the body and script witnesses
+-- they build are byte for byte the ones they build in Conway.
 shouldHaveBodyParity
-    :: RecentEra Write.Conway
+    :: forall era
+     . Write.IsRecentEra era
+    => RecentEra era
     -> SelectionOf TxOut
     -> ScriptWitnesses
     -> ScriptParityCtx
@@ -1564,21 +1554,35 @@ shouldHaveBodyParity
 shouldHaveBodyParity eraW sel ws ctx = do
     let legacy = buildLegacyParityTx eraW sel ws ctx
     let new = buildNewParityTx eraW sel ws ctx
+    let conway = buildNewParityTx Write.RecentEraConway sel ws ctx
     parityBodyCbor legacy `shouldBe` parityBodyCbor new
     parityScriptWits legacy `shouldBe` parityScriptWits new
+    parityBodyCbor new `shouldBe` parityBodyCbor conway
+    parityScriptWitBytes new `shouldBe` parityScriptWitBytes conway
 
-parityBodyCbor :: Write.Tx Write.Conway -> BL.ByteString
-parityBodyCbor t = serialize (eraProtVerLow @Write.Conway) (t ^. bodyTxL)
+parityBodyCbor
+    :: forall era. Write.IsRecentEra era => Write.Tx era -> BL.ByteString
+parityBodyCbor t = serialize (eraProtVerLow @era) (t ^. bodyTxL)
 
 parityScriptWits
-    :: Write.Tx Write.Conway
-    -> Map SL.ScriptHash (AlonzoScript Write.Conway)
+    :: Write.IsRecentEra era
+    => Write.Tx era
+    -> Map SL.ScriptHash (AlonzoScript era)
 parityScriptWits t = t ^. witsTxL . scriptTxWitsL
+
+-- | The script witnesses as their hashes and serialised scripts, which
+-- compare across eras.
+parityScriptWitBytes
+    :: Write.IsRecentEra era
+    => Write.Tx era
+    -> Map SL.ScriptHash BS.ByteString
+parityScriptWitBytes t = originalBytes <$> parityScriptWits t
 
 -- | The QuickCheck variant of the comparison. Hangs the same equalities off a
 -- Property so we can pretty-print counter-examples without an IO context.
 propParity
-    :: RecentEra Write.Conway
+    :: Write.IsRecentEra era
+    => RecentEra era
     -> SelectionOf TxOut
     -> ScriptWitnesses
     -> ScriptParityCtx
@@ -1586,11 +1590,16 @@ propParity
 propParity eraW sel ws ctx =
     let legacy = buildLegacyParityTx eraW sel ws ctx
         new = buildNewParityTx eraW sel ws ctx
+        conway = buildNewParityTx Write.RecentEraConway sel ws ctx
     in  conjoin
             [ counterexample "body CBOR differs"
                 $ parityBodyCbor legacy === parityBodyCbor new
             , counterexample "scriptTxWitsL differs"
                 $ parityScriptWits legacy === parityScriptWits new
+            , counterexample "body CBOR differs from Conway's"
+                $ parityBodyCbor new === parityBodyCbor conway
+            , counterexample "script witnesses differ from Conway's"
+                $ parityScriptWitBytes new === parityScriptWitBytes conway
             ]
 
 --------------------------------------------------------------------------------
@@ -2283,7 +2292,7 @@ genParityCase = do
 -- representation for transaction outputs as the concept of them is
 -- extended in this era.
 binaryCalculationsSpec'
-    :: RecentEra Write.Conway -> Spec
+    :: forall era. Write.IsRecentEra era => RecentEra era -> Spec
 binaryCalculationsSpec' era = describe ("calculateBinary - " +|| era ||+ "") $ do
     describe "Byron witnesses - mainnet" $ do
         let net = Cardano.Mainnet
@@ -2307,9 +2316,11 @@ binaryCalculationsSpec' era = describe ("calculateBinary - " +|| era ||+ "") $ d
             let chgs =
                     [ TxOut (dummyAddress 2) (coinToBundle amtChange)
                     ]
+            let conwayBinary =
+                    "84a400d901028182582000000000000000000000000000000000000000000000000000000000000000000001828258390101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101011a001e84808258390102020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202021a0078175c021a0001faa403191e46a102d90102818458200100000000000000000000000000000000000000000000000000000000000000584005dacf0a9cbb4b5429ca2a31187c71d07c51b1151042076c536308c105069be7d099ed1e0b4be87303c03e8ae02586fb568ad8556cb108c00b8e63bc2adbc6065820000000000000000000000000000000000000000000000000000000000000000041a0f5f6"
             let binary = case era of
-                    RecentEraConway ->
-                        "84a400d901028182582000000000000000000000000000000000000000000000000000000000000000000001828258390101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101011a001e84808258390102020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202021a0078175c021a0001faa403191e46a102d90102818458200100000000000000000000000000000000000000000000000000000000000000584005dacf0a9cbb4b5429ca2a31187c71d07c51b1151042076c536308c105069be7d099ed1e0b4be87303c03e8ae02586fb568ad8556cb108c00b8e63bc2adbc6065820000000000000000000000000000000000000000000000000000000000000000041a0f5f6"
+                    RecentEraConway -> conwayBinary
+                    RecentEraDijkstra -> dijkstraMempoolHexOfConway conwayBinary
             calculateBinary net utxo outs chgs pairs `shouldBe` binary
 
         it "2 inputs, 3 outputs" $ do
@@ -2337,9 +2348,11 @@ binaryCalculationsSpec' era = describe ("calculateBinary - " +|| era ||+ "") $ d
             let chgs =
                     [ TxOut (dummyAddress 4) (coinToBundle amtChange)
                     ]
+            let conwayBinary =
+                    "84a400d901028282582000000000000000000000000000000000000000000000000000000000000000000082582000000000000000000000000000000000000000000000000000000000000000000101838258390102020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202021a005b8d808258390103030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303031a005b8d808258390104040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404041a007801e0021a0002102003191e46a102d9010282845820010000000000000000000000000000000000000000000000000000000000000058405257f6056570317ebd7a878f032932bdf7a0e9e43f27296a12e22dd5c92f1f08b27c95b182c68ce3b1ed6942f2a4cc63aac7a89530c6086aaa3913685f75060f5820000000000000000000000000000000000000000000000000000000000000000041a0845820130ae82201d7072e6fbfc0a1884fb54636554d14945b799125cf7ce38d477f515840b5b781d37d9a31dcbb000d92a461c3bc260e069c24d26d3996c6cadb03ae3ab518e8c7c19bd119fdcf112d4be101d20c7524065722ee0a25d97f31374fe9ef055820010101010101010101010101010101010101010101010101010101010101010141a0f5f6"
             let binary = case era of
-                    RecentEraConway ->
-                        "84a400d901028282582000000000000000000000000000000000000000000000000000000000000000000082582000000000000000000000000000000000000000000000000000000000000000000101838258390102020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202021a005b8d808258390103030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303031a005b8d808258390104040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404041a007801e0021a0002102003191e46a102d9010282845820010000000000000000000000000000000000000000000000000000000000000058405257f6056570317ebd7a878f032932bdf7a0e9e43f27296a12e22dd5c92f1f08b27c95b182c68ce3b1ed6942f2a4cc63aac7a89530c6086aaa3913685f75060f5820000000000000000000000000000000000000000000000000000000000000000041a0845820130ae82201d7072e6fbfc0a1884fb54636554d14945b799125cf7ce38d477f515840b5b781d37d9a31dcbb000d92a461c3bc260e069c24d26d3996c6cadb03ae3ab518e8c7c19bd119fdcf112d4be101d20c7524065722ee0a25d97f31374fe9ef055820010101010101010101010101010101010101010101010101010101010101010141a0f5f6"
+                    RecentEraConway -> conwayBinary
+                    RecentEraDijkstra -> dijkstraMempoolHexOfConway conwayBinary
             calculateBinary net utxo outs chgs pairs `shouldBe` binary
 
     describe "Byron witnesses - testnet" $ do
@@ -2364,9 +2377,11 @@ binaryCalculationsSpec' era = describe ("calculateBinary - " +|| era ||+ "") $ d
             let chgs =
                     [ TxOut (dummyAddress 2) (coinToBundle amtChange)
                     ]
+            let conwayBinary =
+                    "84a400d901028182582000000000000000000000000000000000000000000000000000000000000000000001828258390101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101011a001e84808258390102020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202021a0078175c021a0001faa403191e46a102d90102818458200100000000000000000000000000000000000000000000000000000000000000584005dacf0a9cbb4b5429ca2a31187c71d07c51b1151042076c536308c105069be7d099ed1e0b4be87303c03e8ae02586fb568ad8556cb108c00b8e63bc2adbc6065820000000000000000000000000000000000000000000000000000000000000000044a1024100f5f6"
             let binary = case era of
-                    RecentEraConway ->
-                        "84a400d901028182582000000000000000000000000000000000000000000000000000000000000000000001828258390101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101011a001e84808258390102020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202021a0078175c021a0001faa403191e46a102d90102818458200100000000000000000000000000000000000000000000000000000000000000584005dacf0a9cbb4b5429ca2a31187c71d07c51b1151042076c536308c105069be7d099ed1e0b4be87303c03e8ae02586fb568ad8556cb108c00b8e63bc2adbc6065820000000000000000000000000000000000000000000000000000000000000000044a1024100f5f6"
+                    RecentEraConway -> conwayBinary
+                    RecentEraDijkstra -> dijkstraMempoolHexOfConway conwayBinary
             calculateBinary net utxo outs chgs pairs `shouldBe` binary
 
         it "2 inputs, 3 outputs" $ do
@@ -2394,17 +2409,18 @@ binaryCalculationsSpec' era = describe ("calculateBinary - " +|| era ||+ "") $ d
             let chgs =
                     [ TxOut (dummyAddress 4) (coinToBundle amtChange)
                     ]
+            let conwayBinary =
+                    "84a400d901028282582000000000000000000000000000000000000000000000000000000000000000000082582000000000000000000000000000000000000000000000000000000000000000000101838258390102020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202021a005b8d808258390103030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303031a005b8d808258390104040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404041a007801e0021a0002102003191e46a102d9010282845820130ae82201d7072e6fbfc0a1884fb54636554d14945b799125cf7ce38d477f515840b5b781d37d9a31dcbb000d92a461c3bc260e069c24d26d3996c6cadb03ae3ab518e8c7c19bd119fdcf112d4be101d20c7524065722ee0a25d97f31374fe9ef055820010101010101010101010101010101010101010101010101010101010101010144a1024100845820010000000000000000000000000000000000000000000000000000000000000058405257f6056570317ebd7a878f032932bdf7a0e9e43f27296a12e22dd5c92f1f08b27c95b182c68ce3b1ed6942f2a4cc63aac7a89530c6086aaa3913685f75060f5820000000000000000000000000000000000000000000000000000000000000000044a1024100f5f6"
             let binary = case era of
-                    RecentEraConway ->
-                        "84a400d901028282582000000000000000000000000000000000000000000000000000000000000000000082582000000000000000000000000000000000000000000000000000000000000000000101838258390102020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202021a005b8d808258390103030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303031a005b8d808258390104040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404041a007801e0021a0002102003191e46a102d9010282845820130ae82201d7072e6fbfc0a1884fb54636554d14945b799125cf7ce38d477f515840b5b781d37d9a31dcbb000d92a461c3bc260e069c24d26d3996c6cadb03ae3ab518e8c7c19bd119fdcf112d4be101d20c7524065722ee0a25d97f31374fe9ef055820010101010101010101010101010101010101010101010101010101010101010144a1024100845820010000000000000000000000000000000000000000000000000000000000000058405257f6056570317ebd7a878f032932bdf7a0e9e43f27296a12e22dd5c92f1f08b27c95b182c68ce3b1ed6942f2a4cc63aac7a89530c6086aaa3913685f75060f5820000000000000000000000000000000000000000000000000000000000000000044a1024100f5f6"
+                    RecentEraConway -> conwayBinary
+                    RecentEraDijkstra -> dijkstraMempoolHexOfConway conwayBinary
             calculateBinary net utxo outs chgs pairs `shouldBe` binary
   where
     slotNo = SlotNo 7_750
     calculateBinary net utxo outs chgs pairs =
         hex
             $ BL.toStrict
-            $ serialize (eraProtVerLow @Write.Conway)
-            $ UnsafeMkMempoolTx ledgerTx
+            $ serializeMempoolTx era ledgerTx
       where
         ledgerTx =
             baseTx
@@ -2428,7 +2444,7 @@ binaryCalculationsSpec' era = describe ("calculateBinary - " +|| era ||+ "") $ d
                 era
                 (Set.fromList $ map (toLedger . fst) inps)
                 ( fromList
-                    $ map (toBabbageTxOutInEra @Write.Conway) (outs <> chgs)
+                    $ map (toBabbageTxOutInEra @era) (outs <> chgs)
                 )
                 fee
                 ( ValidityInterval
@@ -2597,18 +2613,28 @@ prop_sealedTxDefaultRecentEraRoundtrip (Pretty tc) =
                 (compareOnCBOR tx)
                 (sealedTxFromBytes txBytes)
 
+-- | The submission encoding of a transaction, which for Dijkstra is the
+-- three-element array without the @is_valid@ flag.
+serializeMempoolTx :: RecentEra era -> Write.Tx era -> BL.ByteString
+serializeMempoolTx era tx = case era of
+    RecentEraConway ->
+        serialize (eraProtVerLow @Write.Conway) (UnsafeMkMempoolTx tx)
+    RecentEraDijkstra ->
+        serialize (eraProtVerLow @Write.Dijkstra) (UnsafeMkMempoolTx tx)
+
 makeShelleyTx
     :: RecentEra era
     -> DecodeSetup
     -> Cardano.Tx (CardanoApiEra era)
 makeShelleyTx era' testCase = case era' of
     Write.RecentEraConway -> go era'
-    Write.RecentEraDijkstra ->
-        error "makeShelleyTx: Dijkstra not yet supported"
+    Write.RecentEraDijkstra -> go era'
   where
     go
-        :: RecentEra Write.Conway
-        -> Cardano.Tx (CardanoApiEra Write.Conway)
+        :: forall e
+         . Write.IsRecentEra e
+        => RecentEra e
+        -> Cardano.Tx (CardanoApiEra e)
     go era'' =
         cardanoApiEraConstraints era''
             $ let DecodeSetup utxo outs md slotNo pairs _netwk =
@@ -2626,7 +2652,7 @@ makeShelleyTx era' testCase = case era' of
                             $ map (toLedger . fst) inps
                         )
                         ( fromList
-                            $ map (toBabbageTxOutInEra @Write.Conway) outs
+                            $ map (toBabbageTxOutInEra @e) outs
                         )
                         fee
                         ( ValidityInterval
@@ -2808,7 +2834,7 @@ cardanoTx sealedTx = case unsafeReadTx sealedTx of
         Read.Conway ->
             InAnyCardanoEra Cardano.ConwayEra $ toCardanoApiTx tx
         Read.Dijkstra ->
-            error "cardanoTx: Dijkstra not yet supported"
+            InAnyCardanoEra Cardano.DijkstraEra $ toCardanoApiTx tx
         _ ->
             error "cardanoTx: only recent eras are supported"
 

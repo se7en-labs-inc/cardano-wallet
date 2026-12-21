@@ -41,6 +41,7 @@ import Cardano.Wallet.Primitive.Ledger.Convert
     , toBabbageTxOutInEra
     , toLedgerAssetName
     , toLedgerMintValue
+    , toLedgerNativeScript
     , toLedgerTimelockScript
     , toLedgerTokenPolicyId
     , toLedgerTokenQuantity
@@ -271,6 +272,22 @@ spec = describe "Cardano.Wallet.Primitive.Ledger.ConvertSpec"
 
                 it "ledger . wallet == id" $ property $ \s -> do
                     ledger (wallet s) === s
+
+        describe "Native scripts (toLedgerNativeScript)" $ do
+            let dijkstra = toLedgerNativeScript @DijkstraEra
+            let wallet = toWalletScript (const Unknown)
+
+            it "ledger . wallet . ledger == ledger in Dijkstra"
+                $ property
+                $ \s -> dijkstra (wallet $ dijkstra s) === dijkstra s
+
+            it "a script has the same hash in Conway and Dijkstra"
+                $ property
+                $ \s ->
+                    LedgerApi.hashScript @ConwayEra
+                        (Alonzo.NativeScript (toLedgerNativeScript s))
+                        === LedgerApi.hashScript @DijkstraEra
+                            (Alonzo.NativeScript (toLedgerNativeScript s))
 
         describe
             "Dijkstra native scripts (toWalletScript, shared conversion)"

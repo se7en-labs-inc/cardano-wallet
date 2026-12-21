@@ -236,6 +236,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.Foldable as F
 import qualified Data.List as L
+import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 
@@ -391,6 +392,35 @@ instance IsServerError ErrSignTx where
                 err501
                 NotImplemented
                 "This feature is not yet implemented."
+        ErrSignTxDijkstraOnly ->
+            apiError
+                err403
+                ( UnsupportedEra
+                    ApiErrorUnsupportedEra
+                        { unsupportedEra = ApiEra.ApiDijkstra
+                        , supportedEras = Set.singleton ApiEra.ApiConway
+                        }
+                )
+                $ T.unwords
+                    [ "The wallet cannot sign this transaction. It can be read"
+                    , "only as a Dijkstra transaction, and the wallet writes"
+                    , "Conway transactions."
+                    ]
+        ErrSignTxNotDijkstra ->
+            apiError err403 TxNotInNodeEra
+                $ T.unwords
+                    [ "The wallet cannot sign this transaction. The wallet"
+                    , "writes Dijkstra transactions, and this one cannot be read"
+                    , "as a Dijkstra transaction."
+                    ]
+        ErrSignTxFieldsNotDecoded fields ->
+            apiError err400 BadRequest
+                $ T.unwords
+                    [ "The wallet cannot sign this transaction. It carries"
+                    , T.intercalate ", " fields <> ","
+                    , "which the wallet does not show when it decodes a"
+                    , "transaction."
+                    ]
 
 instance IsServerError ErrMkTransaction where
     toServerError = \case

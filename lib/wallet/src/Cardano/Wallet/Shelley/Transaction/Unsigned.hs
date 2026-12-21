@@ -89,6 +89,7 @@ import Cardano.Wallet.Primitive.Ledger.Convert
     , toLedgerCoin
     , toLedgerDelegatee
     , toLedgerMintValue
+    , toLedgerNativeScript
     , toLedgerTimelockScript
     )
 import Cardano.Wallet.Primitive.Ledger.Shelley
@@ -361,25 +362,25 @@ buildLedgerTxRaw
             Just m -> toShelleyMetadata (unTxMetadata m)
 
 -- | Install script-witness extras on a freshly-built ledger 'Tx'.
--- Deleting this split is recorded unsafe in specs/5422-delete-era-split/sweep.md:
--- script witnesses are era-indexed values and the Conway helper below is
--- Conway-typed; the compiler rejects the deletion.
+--
+-- The native scripts are built from the constructors Conway and Dijkstra
+-- share ('toLedgerNativeScript'), so a script has the same hash in both eras.
 installScriptWitnesses
     :: RecentEra era
     -> ScriptWitnesses
     -> Write.Tx era
     -> Write.Tx era
-installScriptWitnesses era sws tx = case era of
-    RecentEraConway -> installScriptWitnessesConway sws tx
-    RecentEraDijkstra ->
-        error
-            "installScriptWitnesses: Dijkstra not yet supported"
+installScriptWitnesses era = case era of
+    RecentEraConway -> installScriptWitnessesInEra
+    RecentEraDijkstra -> installScriptWitnessesInEra
 
-installScriptWitnessesConway
-    :: ScriptWitnesses
-    -> Write.Tx Write.Conway
-    -> Write.Tx Write.Conway
-installScriptWitnessesConway sws tx =
+installScriptWitnessesInEra
+    :: forall era
+     . IsRecentEra era
+    => ScriptWitnesses
+    -> Write.Tx era
+    -> Write.Tx era
+installScriptWitnessesInEra sws tx =
     tx
         & bodyTxL . referenceInputsTxBodyL
             .~ refInputs
@@ -399,7 +400,7 @@ installScriptWitnessesConway sws tx =
     scriptWits
         :: Map
             LApi.ScriptHash
-            (Alonzo.AlonzoScript Write.Conway)
+            (Alonzo.AlonzoScript era)
     scriptWits =
         let nativeMintScripts =
                 Map.elems
@@ -414,11 +415,11 @@ installScriptWitnessesConway sws tx =
                     ++ nativeMintScripts
                     ++ stakingScripts
             toLedgerScript
-                :: Script KeyHash -> Alonzo.AlonzoScript Write.Conway
+                :: Script KeyHash -> Alonzo.AlonzoScript era
             toLedgerScript script =
-                Alonzo.NativeScript (toLedgerTimelockScript script)
+                Alonzo.NativeScript (toLedgerNativeScript script)
         in  Map.fromList
-                [ ( LApi.hashScript @Write.Conway ledgerScript
+                [ ( LApi.hashScript @era ledgerScript
                   , ledgerScript
                   )
                 | script <- allScripts
@@ -436,17 +437,17 @@ installScriptWitnessesConway sws tx =
 
     attachReferenceScript
         :: Maybe (Script KeyHash)
-        -> StrictSeq (Write.TxOut Write.Conway)
-        -> StrictSeq (Write.TxOut Write.Conway)
+        -> StrictSeq (Write.TxOut era)
+        -> StrictSeq (Write.TxOut era)
     attachReferenceScript Nothing outs = outs
     attachReferenceScript (Just script) outs =
         case outs of
             StrictSeq.Empty -> outs
             firstOut StrictSeq.:<| rest ->
-                let scriptVal :: Alonzo.AlonzoScript Write.Conway
+                let scriptVal :: Alonzo.AlonzoScript era
                     scriptVal =
                         Alonzo.NativeScript
-                            (toLedgerTimelockScript script)
+                            (toLedgerNativeScript script)
                     firstOut' =
                         firstOut
                             & referenceScriptTxOutL
@@ -539,113 +540,99 @@ extractValidatedOutputs sel =
                                     txOutMaxTokenQuantity
                                 }
 
--- Deleting this split is recorded unsafe in specs/5422-delete-era-split/sweep.md:
--- Dijkstra expunges deposit-free registration, so the Conway decision below does
--- not describe Dijkstra behavior.
+-- | The certificates of a delegation action.
+--
+-- Registration and deregistration certificates carry their deposit, and a
+-- missing deposit is refused. Those are the only registration forms Dijkstra
+-- has, since it expunges deposit-free registration, so both eras build the
+-- same certificates.
 certificateFromDelegationActionLedger
     :: RecentEra era
     -> Either XPub (Script KeyHash)
     -> Maybe Coin
     -> DelegationAction
     -> [TxCert era]
-certificateFromDelegationActionLedger
-    RecentEraConway
-    cred
-    depositM
-    da =
-        case (da, depositM) of
-            (Join poolId, _) ->
-                [ Conway.mkDelegTxCert
-                    (toLedgerStakeCred cred)
-                    ( toLedgerDelegatee
-                        (Just poolId)
-                        Nothing
-                    )
-                ]
-            (JoinRegisteringKey poolId, Just deposit) ->
-                [ Conway.mkRegDepositTxCert
-                    (toLedgerStakeCred cred)
-                    (toLedgerCoin deposit)
-                , Conway.mkDelegTxCert
-                    (toLedgerStakeCred cred)
-                    ( toLedgerDelegatee
-                        (Just poolId)
-                        Nothing
-                    )
-                ]
-            (JoinRegisteringKey _, Nothing) ->
-                error
-                    "certificateFromDelegationAction\
-                    \Ledger: deposit required in \
-                    \Conway era for registration \
-                    \(joining)"
-            (Quit, Just deposit) ->
-                [ Conway.mkUnRegDepositTxCert
-                    (toLedgerStakeCred cred)
-                    (toLedgerCoin deposit)
-                ]
-            (Quit, Nothing) ->
-                error
-                    "certificateFromDelegationAction\
-                    \Ledger: deposit required in \
-                    \Conway era for registration \
-                    \(quitting)"
-certificateFromDelegationActionLedger
-    RecentEraDijkstra
-    _
-    _
-    _ =
-        error
-            "certificateFromDelegationAction\
-            \Ledger: Dijkstra not yet supported"
+certificateFromDelegationActionLedger era = case era of
+    RecentEraConway -> certificatesFromDelegationAction
+    RecentEraDijkstra -> certificatesFromDelegationAction
 
--- Deleting this split is recorded unsafe in specs/5422-delete-era-split/sweep.md:
--- the vote half survives in Dijkstra but the coupled registration half does not
--- (deposit-free registration expunged).
+certificatesFromDelegationAction
+    :: Conway.ConwayEraTxCert era
+    => Either XPub (Script KeyHash)
+    -> Maybe Coin
+    -> DelegationAction
+    -> [TxCert era]
+certificatesFromDelegationAction cred depositM da =
+    case (da, depositM) of
+        (Join poolId, _) ->
+            [ Conway.mkDelegTxCert
+                (toLedgerStakeCred cred)
+                (toLedgerDelegatee (Just poolId) Nothing)
+            ]
+        (JoinRegisteringKey poolId, Just deposit) ->
+            [ Conway.mkRegDepositTxCert
+                (toLedgerStakeCred cred)
+                (toLedgerCoin deposit)
+            , Conway.mkDelegTxCert
+                (toLedgerStakeCred cred)
+                (toLedgerDelegatee (Just poolId) Nothing)
+            ]
+        (JoinRegisteringKey _, Nothing) ->
+            error
+                "certificateFromDelegationAction\
+                \Ledger: deposit required in \
+                \Conway and later eras for registration \
+                \(joining)"
+        (Quit, Just deposit) ->
+            [ Conway.mkUnRegDepositTxCert
+                (toLedgerStakeCred cred)
+                (toLedgerCoin deposit)
+            ]
+        (Quit, Nothing) ->
+            error
+                "certificateFromDelegationAction\
+                \Ledger: deposit required in \
+                \Conway and later eras for registration \
+                \(quitting)"
+
+-- | The certificates of a voting action, built the same way in both eras for
+-- the reason given at 'certificateFromDelegationActionLedger'.
 certificateFromVotingActionLedger
     :: RecentEra era
     -> Either XPub (Script KeyHash)
     -> Maybe Coin
     -> VotingAction
     -> [TxCert era]
-certificateFromVotingActionLedger
-    RecentEraConway
-    cred
-    depositM
-    va =
-        case (va, depositM) of
-            (Vote action, _) ->
-                [ Conway.mkDelegTxCert
-                    (toLedgerStakeCred cred)
-                    ( toLedgerDelegatee
-                        Nothing
-                        (Just action)
-                    )
-                ]
-            (VoteRegisteringKey action, Just deposit) ->
-                [ Conway.mkRegDepositTxCert
-                    (toLedgerStakeCred cred)
-                    (toLedgerCoin deposit)
-                , Conway.mkDelegTxCert
-                    (toLedgerStakeCred cred)
-                    ( toLedgerDelegatee
-                        Nothing
-                        (Just action)
-                    )
-                ]
-            (VoteRegisteringKey _, Nothing) ->
-                error
-                    "certificateFromVotingAction\
-                    \Ledger: deposit required in \
-                    \Conway era for registration"
-certificateFromVotingActionLedger
-    RecentEraDijkstra
-    _
-    _
-    _ =
-        error
-            "certificateFromVotingAction\
-            \Ledger: Dijkstra not yet supported"
+certificateFromVotingActionLedger era = case era of
+    RecentEraConway -> certificatesFromVotingAction
+    RecentEraDijkstra -> certificatesFromVotingAction
+
+certificatesFromVotingAction
+    :: Conway.ConwayEraTxCert era
+    => Either XPub (Script KeyHash)
+    -> Maybe Coin
+    -> VotingAction
+    -> [TxCert era]
+certificatesFromVotingAction cred depositM va =
+    case (va, depositM) of
+        (Vote action, _) ->
+            [ Conway.mkDelegTxCert
+                (toLedgerStakeCred cred)
+                (toLedgerDelegatee Nothing (Just action))
+            ]
+        (VoteRegisteringKey action, Just deposit) ->
+            [ Conway.mkRegDepositTxCert
+                (toLedgerStakeCred cred)
+                (toLedgerCoin deposit)
+            , Conway.mkDelegTxCert
+                (toLedgerStakeCred cred)
+                (toLedgerDelegatee Nothing (Just action))
+            ]
+        (VoteRegisteringKey _, Nothing) ->
+            error
+                "certificateFromVotingAction\
+                \Ledger: deposit required in \
+                \Conway and later eras for registration"
 
 toLedgerStakeCred
     :: Either XPub (Script KeyHash)

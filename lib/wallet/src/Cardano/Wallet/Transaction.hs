@@ -395,6 +395,15 @@ data ErrSignTx
       ErrSignTxAddressUnknown TxIn
     | -- | TODO: [ADP-919] Remove ErrSignTxUnimplemented
       ErrSignTxUnimplemented
+    | -- | The transaction can be read only as a Dijkstra transaction, and the
+      -- wallet writes transactions in an earlier era.
+      ErrSignTxDijkstraOnly
+    | -- | The wallet writes Dijkstra transactions, and the transaction cannot
+      -- be read as one.
+      ErrSignTxNotDijkstra
+    | -- | The transaction carries the named fields, which the wallet does not
+      -- report when it decodes a transaction.
+      ErrSignTxFieldsNotDecoded [Text]
     deriving (Generic, Eq, Show)
 
 data ErrCannotJoin

@@ -24,6 +24,7 @@ module Cardano.Wallet.Shelley.TransactionSpecSupport
     , setRequiredSigners
     , guardKeyHash
     , checkSubsetOf
+    , dijkstraMempoolHexOfConway
     ) where
 
 import Cardano.Address.Derivation
@@ -46,17 +47,37 @@ import Cardano.Binary.FixedSizeCodec
     ( rawDecodeFixedSized
     )
 import Cardano.Ledger.Api
-    ( bodyTxL
+    ( DijkstraEra
+    , bodyTxL
+    , eraProtVerLow
     )
 import Cardano.Ledger.Api.Tx.Body
     ( guardsTxBodyL
     , reqSignerHashesTxBodyL
     )
+import Cardano.Ledger.Binary
+    ( DecCBOR (decCBOR)
+    , DecoderError
+    , decodeFullAnnotator
+    , serialize'
+    )
+import Cardano.Ledger.MempoolTx.Internal
+    ( MempoolTx
+    )
+import Cardano.Wallet.Address.Derivation
+    ( hex
+    )
 import Cardano.Wallet.Primitive.Types.Tx
     ( SealedTx (..)
     )
+import Cardano.Wallet.Unsafe
+    ( unsafeFromHex
+    )
 import Control.Lens
     ( (.~)
+    )
+import Data.ByteString
+    ( ByteString
     )
 import Data.Ord
     ( comparing
@@ -83,6 +104,7 @@ import qualified Cardano.Balance.Tx.Tx as Write
 import qualified Cardano.Ledger.Keys as LedgerKeys
 import qualified Cardano.Ledger.Shelley.API as SL
 import qualified Cardano.Wallet.Read as Read
+import qualified Data.ByteString.Lazy as BL
 import qualified Data.Foldable as F
 import qualified Data.Set as Set
 import qualified GHC.Exts as Exts
@@ -205,3 +227,21 @@ newtype ShowOrd a = ShowOrd {unShowOrd :: a}
 
 instance (Eq a, Show a) => Ord (ShowOrd a) where
     compare = comparing show
+
+-- | The hex of the Dijkstra mempool encoding of a Conway transaction given in
+-- hex, as the ledger makes it. The ledger's Dijkstra mempool decoder reads the
+-- Conway transaction, which it accepts when the @is_valid@ flag is true, and
+-- the ledger's mempool encoder writes it again. The body and the witness set
+-- keep the bytes they were read from.
+dijkstraMempoolHexOfConway :: ByteString -> ByteString
+dijkstraMempoolHexOfConway conwayHex =
+    either (error . show) (hex . serialize' version) decoded
+  where
+    version = eraProtVerLow @DijkstraEra
+    decoded :: Either DecoderError (MempoolTx DijkstraEra)
+    decoded =
+        decodeFullAnnotator
+            version
+            "MempoolTx"
+            decCBOR
+            (BL.fromStrict (unsafeFromHex conwayHex))

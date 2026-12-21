@@ -6778,6 +6778,8 @@ x-responsesSignTransaction: &responsesSignTransaction
           oneOf:
             - <<: *errNoRootKey
             - <<: *errWrongEncryptionPassphrase
+            - <<: *errUnsupportedEra
+            - <<: *errTxNotInNodeEra
   202:
     description: Accepted
     content:
@@ -7684,6 +7686,15 @@ paths:
         This endpoint will add new witnesses using the keys available
         to this wallet. Any existing witnesses will remain in the
         witness set.
+
+        The wallet does not sign a transaction with contents that it does not
+        show. When the wallet writes Conway transactions, a transaction that
+        can be read only as a Dijkstra transaction is refused with
+        `unsupported_era`. When the wallet writes Dijkstra transactions, one
+        with a body field that decoding a transaction does not report, such as
+        direct deposits or sub-transactions, is refused with `bad_request`, and
+        one that cannot be read as a Dijkstra transaction is refused with
+        `tx_not_in_node_era`.
       parameters:
         - *parametersWalletId
       requestBody:
@@ -9048,6 +9059,15 @@ paths:
         This endpoint will add new witnesses using the keys available
         to this wallet. Any existing witnesses will remain in the
         witness set.
+
+        The wallet does not sign a transaction with contents that it does not
+        show. When the wallet writes Conway transactions, a transaction that
+        can be read only as a Dijkstra transaction is refused with
+        `unsupported_era`. When the wallet writes Dijkstra transactions, one
+        with a body field that decoding a transaction does not report, such as
+        direct deposits or sub-transactions, is refused with `bad_request`, and
+        one that cannot be read as a Dijkstra transaction is refused with
+        `tx_not_in_node_era`.
       parameters:
         - *parametersWalletId
       requestBody:

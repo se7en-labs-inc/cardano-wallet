@@ -34,8 +34,7 @@ import Cardano.Pool.Types
     ( PoolId
     )
 import Cardano.Wallet
-    ( ErrCannotVote (..)
-    , ErrConstructTx (..)
+    ( ErrConstructTx (..)
     , WalletException (..)
     , WalletLayer (..)
     , WalletLog (..)
@@ -404,12 +403,11 @@ joinStakePoolDelegationAction
                 $ W.MsgWallet
                 $ W.MsgIsStakeKeyRegistered stakeKeyIsRegistered
 
-            (nodeEra, Write.PParamsInAnyRecentEra era _, _) <-
+            (nodeEra, _, _) <-
                 W.readNodeTipStateForTxWriteWithEra netLayer
 
             either (throwIO . ExceptionStakePoolDelegation) pure
                 $ WD.joinStakePoolDelegationAction
-                    era
                     nodeEra
                     wallet
                     currentEpochSlotting
@@ -716,25 +714,24 @@ assertDRepRegistered netLayer pp target = do
     either (throwIO . ExceptionVoting) pure
         $ WD.guardDRepRegistered bootstrap target registered
 
--- | Refuse, in Conway, a vote that repeats the vote delegation in force, as
--- decided by 'WD.ledgerVoteRequestFor'.
+-- | Refuse a vote that repeats the vote delegation in force, as decided by
+-- 'WD.ledgerVoteRequestFor'.
 assertDifferentVoting
     :: WalletFlavor s
     => WalletLayer IO s
     -> Maybe Tx.VotingAction
     -> Write.RecentEra era
     -> ExceptT ErrConstructTx IO ()
-assertDifferentVoting ctx votingActionM = \case
-    Write.RecentEraConway -> case votingActionM of
-        Nothing -> pure ()
-        Just vote -> do
-            let target = votedDRep vote
-            (ledger, dlg, _) <- liftIO $ readVoteState ctx
-            when
-                (WD.ledgerVoteRequestFor target ledger dlg == VotedSameAsBefore)
-                $ throwE
-                $ ErrConstructTxVoting ErrWrongEra
-    _ -> pure ()
+assertDifferentVoting ctx votingActionM era = case votingActionM of
+    Nothing -> pure ()
+    Just vote -> do
+        let target = votedDRep vote
+        (ledger, dlg, _) <- liftIO $ readVoteState ctx
+        when
+            (WD.ledgerVoteRequestFor target ledger dlg == VotedSameAsBefore)
+            $ throwE
+            $ ErrConstructTxVoting
+            $ WD.repeatedVoteRefusal era target
   where
     votedDRep = \case
         Tx.VoteRegisteringKey drep -> drep

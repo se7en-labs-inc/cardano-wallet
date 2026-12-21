@@ -19,7 +19,8 @@ import Cardano.Pool.Types
     ( PoolId (..)
     )
 import Cardano.Wallet
-    ( PoolRetirementEpochInfo (..)
+    ( ErrCannotVote (..)
+    , PoolRetirementEpochInfo (..)
     )
 import Cardano.Wallet.Address.Derivation
     ( DerivationIndex (..)
@@ -57,6 +58,7 @@ import Cardano.Wallet.Transaction
     )
 import Control.Monad
     ( forM_
+    , when
     )
 import Data.Function
     ( on
@@ -132,11 +134,63 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
             property (prop_guardJoinQuit guardJoinConway)
         it "You can join if you cannot quit Conway" $ do
             property (prop_guardQuitJoin guardJoinConway)
+        it "You can quit if you cannot join Dijkstra" $ do
+            property (prop_guardJoinQuit guardJoinDijkstra)
+        it "You can join if you cannot quit Dijkstra" $ do
+            property (prop_guardQuitJoin guardJoinDijkstra)
+
+    describe "Join stake pool on a Dijkstra node" $ do
+        let rejoin =
+                WD.guardJoin
+                    dijkstraNode
+                    knownPools
+                    WalletDelegation{active = Delegating pidA, next = []}
+                    pidA
+                    noRetirementPlanned
+        it "Cannot rejoin A without a vote, when active = A" $ do
+            rejoin NotVotedYet `shouldBe` Left (W.ErrAlreadyDelegating pidA)
+            rejoin NotVotedThisTime
+                `shouldBe` Left (W.ErrAlreadyDelegating pidA)
+        it "Cannot rejoin A with the same vote, when active = A" $ do
+            rejoin VotedSameAsBefore
+                `shouldBe` Left (W.ErrAlreadyDelegatingVoting pidA)
+        it "Can rejoin A with a different vote, when active = A" $ do
+            rejoin VotedDifferently `shouldBe` Right ()
+        it "Can join A without a vote, when not delegating" $ do
+            WD.guardJoin
+                dijkstraNode
+                knownPools
+                WalletDelegation{active = NotDelegating, next = []}
+                pidA
+                noRetirementPlanned
+                NotVotedYet
+                `shouldBe` Right ()
+        it "A join on a Dijkstra node adds no vote" $ do
+            sequence_
+                [ WD.abstainOnJoin dijkstraNode registered request
+                    `shouldBe` Nothing
+                | registered <- [False, True]
+                , request <- allVoteRequests
+                ]
+        it "A repeated vote is refused as already voted in Dijkstra" $ do
+            sequence_
+                [ WD.repeatedVoteRefusal Write.RecentEraDijkstra target
+                    `shouldBe` ErrAlreadyVoted target
+                | target <- [Abstain, NoConfidence]
+                ]
+        it "A repeated vote keeps its Conway refusal in Conway" $ do
+            WD.repeatedVoteRefusal Write.RecentEraConway Abstain
+                `shouldBe` ErrWrongEra
+        it "A join on a Conway node adds Abstain unless it voted before" $ do
+            WD.abstainOnJoin conwayNode False NotVotedThisTime
+                `shouldBe` Just (VoteRegisteringKey Abstain)
+            WD.abstainOnJoin conwayNode True NotVotedYet
+                `shouldBe` Just (Vote Abstain)
+            WD.abstainOnJoin conwayNode True NotVotedThisTime
+                `shouldBe` Nothing
 
     describe "joinStakePoolActions" $ do
-        let conway = Read.EraValue Read.Conway
-            dijkstra = Read.EraValue Read.Dijkstra
-            joinA = Join pidA
+        let joinA = Join pidA
             joinRegistering = JoinRegisteringKey pidA
             abstain = Just (Vote Abstain)
             abstainRegistering = Just (VoteRegisteringKey Abstain)
@@ -173,11 +227,8 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
                 Delegating p -> p == pidA
                 DelegatingVoting p _ -> p == pidA
                 _ -> False
-            requests =
-                [NotVotedYet, NotVotedThisTime, VotedSameAsBefore, VotedDifferently]
             joinOn nodeEra registered status =
                 WD.joinStakePoolActions
-                    Write.RecentEraConway
                     nodeEra
                     registered
                     WalletDelegation{active = status, next = []}
@@ -185,20 +236,19 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
                     pidA
                     noRetirementPlanned
         forM_ states $ \(name, registered, status) ->
-            forM_ requests $ \request ->
+            forM_ allVoteRequests $ \request ->
                 it ("joins pool A with " <> name <> ", " <> show request)
-                    $ ( joinOn conway registered status request
-                      , joinOn dijkstra registered status request
+                    $ ( joinOn conwayNode registered status request
+                      , joinOn dijkstraNode registered status request
                       )
-                        `shouldBe` expected (registered, status, request)
+                    `shouldBe` expected (registered, status, request)
 
-        it "agrees with guardJoin and the Conway vote on a Conway node"
+        it "agrees with the refusals and vote written out for a Conway node"
             $ property
             $ \registered dlg (NonEmpty pools) pid retirement ->
-                forAll (elements requests) $ \request ->
+                forAll (elements allVoteRequests) $ \request ->
                     WD.joinStakePoolActions
-                        Write.RecentEraConway
-                        conway
+                        conwayNode
                         registered
                         dlg
                         (Set.fromList pools)
@@ -217,7 +267,7 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
         it "Can rejoin A, when active = A in Conway" $ do
             let dlg = WalletDelegation{active = Delegating pidA, next = []}
             WD.guardJoin
-                Write.RecentEraConway
+                conwayNode
                 knownPools
                 dlg
                 pidA
@@ -227,7 +277,7 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
         it "Cannot rejoin A, when active = A in Conway" $ do
             let dlg = WalletDelegation{active = Delegating pidA, next = []}
             WD.guardJoin
-                Write.RecentEraConway
+                conwayNode
                 knownPools
                 dlg
                 pidA
@@ -238,7 +288,7 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
             let next1 = WalletDelegationNext (EpochNo 1) (Delegating pidA)
             let dlg = WalletDelegation{active = NotDelegating, next = [next1]}
             WD.guardJoin
-                Write.RecentEraConway
+                conwayNode
                 knownPools
                 dlg
                 pidA
@@ -249,7 +299,7 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
             let next1 = WalletDelegationNext (EpochNo 1) (Delegating pidA)
             let dlg = WalletDelegation{active = NotDelegating, next = [next1]}
             WD.guardJoin
-                Write.RecentEraConway
+                conwayNode
                 knownPools
                 dlg
                 pidA
@@ -264,7 +314,7 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
                         , next = [next1]
                         }
             WD.guardJoin
-                Write.RecentEraConway
+                conwayNode
                 knownPools
                 dlg
                 pidA
@@ -272,7 +322,7 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
                 VotedDifferently
                 `shouldBe` Right ()
             WD.guardJoin
-                Write.RecentEraConway
+                conwayNode
                 knownPools
                 dlg
                 pidA
@@ -288,7 +338,7 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
                         , next = [next1, next2]
                         }
             WD.guardJoin
-                Write.RecentEraConway
+                conwayNode
                 knownPools
                 dlg
                 pidA
@@ -304,7 +354,7 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
                         , next = [next1, next2]
                         }
             WD.guardJoin
-                Write.RecentEraConway
+                conwayNode
                 knownPools
                 dlg
                 pidA
@@ -314,7 +364,7 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
         it "Cannot join when pool is unknown in any era" $ do
             let dlg = WalletDelegation{active = NotDelegating, next = []}
             WD.guardJoin
-                Write.RecentEraConway
+                conwayNode
                 knownPools
                 dlg
                 pidUnknown
@@ -322,7 +372,7 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
                 VotedDifferently
                 `shouldBe` Left (W.ErrNoSuchPool pidUnknown)
             WD.guardJoin
-                Write.RecentEraConway
+                conwayNode
                 knownPools
                 dlg
                 pidUnknown
@@ -760,12 +810,18 @@ type GuardJoinFun =
     -> VoteRequest
     -> Either ErrCannotJoin ()
 
-guardJoinConway :: GuardJoinFun
-guardJoinConway = WD.guardJoin Write.RecentEraConway
+conwayNode :: Read.EraValue Read.Era
+conwayNode = Read.EraValue Read.Conway
 
--- | A join on a Conway node as the wallet decided it before the vote it adds
--- depended on the node's era: 'WD.guardJoin', then Abstain for an
--- unregistered key or for a request other than 'NotVotedThisTime'.
+dijkstraNode :: Read.EraValue Read.Era
+dijkstraNode = Read.EraValue Read.Dijkstra
+
+guardJoinConway :: GuardJoinFun
+guardJoinConway = WD.guardJoin conwayNode
+
+-- | A join on a Conway node, written out here rather than taken from the code
+-- under test: the refusals, then Abstain for an unregistered key or for a
+-- request other than 'NotVotedThisTime'.
 conwayJoin
     :: Bool
     -> WalletDelegation
@@ -775,7 +831,11 @@ conwayJoin
     -> VoteRequest
     -> Either ErrCannotJoin (DelegationAction, Maybe VotingAction)
 conwayJoin registered dlg pools pid retirement request = do
-    WD.guardJoin Write.RecentEraConway pools dlg pid retirement request
+    when (pid `Set.notMember` pools || retired) $ Left (ErrNoSuchPool pid)
+    when rejoins $ case request of
+        NotVotedThisTime -> Left (ErrAlreadyDelegating pid)
+        VotedSameAsBefore -> Left (ErrAlreadyDelegatingVoting pid)
+        _ -> Right ()
     pure
         ( if registered then Join pid else JoinRegisteringKey pid
         , if not registered
@@ -785,6 +845,21 @@ conwayJoin registered dlg pools pid retirement request = do
                     then Just (Vote Abstain)
                     else Nothing
         )
+  where
+    retired = case retirement of
+        Nothing -> False
+        Just info -> W.currentEpoch info >= W.retirementEpoch info
+    rejoins = case WD.effectiveDelegationStatus dlg of
+        Delegating p -> p == pid
+        DelegatingVoting p _ -> p == pid
+        _ -> False
+
+guardJoinDijkstra :: GuardJoinFun
+guardJoinDijkstra = WD.guardJoin dijkstraNode
+
+allVoteRequests :: [VoteRequest]
+allVoteRequests =
+    [NotVotedYet, NotVotedThisTime, VotedSameAsBefore, VotedDifferently]
 
 -- Mirror of the Agda law AGDA-5350-SAME in
 -- specifications/Cardano/Wallet/Delegation.agda: a request is rejected

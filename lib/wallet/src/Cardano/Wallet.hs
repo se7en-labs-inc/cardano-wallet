@@ -3773,7 +3773,7 @@ votingEnabledInEra
     -> Either ErrConstructTx ()
 votingEnabledInEra = \case
     Write.RecentEraConway -> Right ()
-    _ -> Left $ ErrConstructTxVoting ErrWrongEra
+    Write.RecentEraDijkstra -> Right ()
 
 -- | Decide whether the ledger accepts a withdrawal from a reward account.
 --

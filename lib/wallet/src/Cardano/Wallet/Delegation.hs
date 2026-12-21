@@ -11,6 +11,7 @@ module Cardano.Wallet.Delegation
     , guardJoin
     , guardQuit
     , guardVoting
+    , repeatedVoteRefusal
     , quitStakePoolDelegationAction
     , joinDRepVotingAction
     , guardDRepRegistered
@@ -105,13 +106,16 @@ data VoteRequest
 {-----------------------------------------------------------------------------
     Join stake pool
 ------------------------------------------------------------------------------}
--- Deleting this split is recorded unsafe in specs/5422-delete-era-split/sweep.md:
--- the vote coupling decided here rests on Conway registration certificates, which
--- Dijkstra reshapes (deposit-free registration expunged).
+
+-- | The delegation action of a join, and the vote that goes with it.
+--
+-- On a Conway node a join also delegates the vote to Abstain when the wallet
+-- holds no vote delegation, because the Conway ledger refuses a withdrawal
+-- from a reward account that holds none. The Dijkstra ledger has no such rule,
+-- so on a Dijkstra node a join delegates only the stake and leaves the vote as
+-- it is. The era the wallet writes the transaction in makes no difference.
 joinStakePoolDelegationAction
-    :: Write.IsRecentEra era
-    => Write.RecentEra era
-    -> Read.EraValue Read.Era
+    :: Read.EraValue Read.Era
     -- ^ The era the node is in.
     -> WalletState.WalletState s
     -> CurrentEpochSlotting
@@ -123,7 +127,6 @@ joinStakePoolDelegationAction
         ErrStakePoolDelegation
         (Tx.DelegationAction, Maybe Tx.VotingAction)
 joinStakePoolDelegationAction
-    era
     nodeEra
     wallet
     currentEpochSlotting
@@ -133,7 +136,6 @@ joinStakePoolDelegationAction
     votingRequest =
         first ErrStakePoolJoin
             $ joinStakePoolActions
-                era
                 nodeEra
                 stakeKeyIsRegistered
                 delegation
@@ -156,18 +158,10 @@ joinStakePoolDelegationAction
 -- | The delegation certificate and the vote delegation of a join, or why
 -- the join is refused.
 --
--- 'guardJoin' refuses what the wallet's delegation and the request make
--- invalid or pointless. A join of the pool that the wallet already delegates
--- to is refused as well when it comes with no vote delegation: the request
--- names none ('NotVotedYet' or 'NotVotedThisTime') and 'abstainOnJoin' adds
--- none in the era the node is in. Such a join would pay a fee for a
--- certificate that changes nothing. On a Conway node 'abstainOnJoin' adds
--- Abstain to every join of the same pool that 'guardJoin' allows with a
--- request that names no vote, so this refuses nothing more there.
+-- 'guardJoin' decides whether the join is refused and 'abstainOnJoin' the vote
+-- delegation it adds, both from the era the node is in.
 joinStakePoolActions
-    :: Write.IsRecentEra era
-    => Write.RecentEra era
-    -> Read.EraValue Read.Era
+    :: Read.EraValue Read.Era
     -- ^ The era the node is in.
     -> Bool
     -- ^ Whether the stake key is registered.
@@ -178,7 +172,6 @@ joinStakePoolActions
     -> VoteRequest
     -> Either ErrCannotJoin (Tx.DelegationAction, Maybe Tx.VotingAction)
 joinStakePoolActions
-    era
     nodeEra
     stakeKeyIsRegistered
     delegation
@@ -187,30 +180,18 @@ joinStakePoolActions
     retirementInfo
     votingRequest = do
         guardJoin
-            era
+            nodeEra
             knownPools
             delegation
             poolId
             retirementInfo
             votingRequest
-        when (rejoins && requestNamesNoVote && isNothing vote)
-            $ Left (ErrAlreadyDelegating poolId)
-        pure (certificate, vote)
-      where
-        certificate
-            | stakeKeyIsRegistered = Tx.Join poolId
-            | otherwise = Tx.JoinRegisteringKey poolId
-        vote = case era of
-            Write.RecentEraConway ->
-                abstainOnJoin nodeEra stakeKeyIsRegistered votingRequest
-            Write.RecentEraDijkstra ->
-                error
-                    "joinStakePoolDelegationAction: \
-                    \Dijkstra era not yet supported"
-        rejoins =
-            isDelegatingTo (== poolId) (effectiveDelegationStatus delegation)
-        requestNamesNoVote =
-            votingRequest `elem` [NotVotedYet, NotVotedThisTime]
+        pure
+            ( if stakeKeyIsRegistered
+                then Tx.Join poolId
+                else Tx.JoinRegisteringKey poolId
+            , abstainOnJoin nodeEra stakeKeyIsRegistered votingRequest
+            )
 
 -- | The vote delegation that a join adds for a request that names none,
 -- given the era the node is in: Abstain where the ledger rules of that era
@@ -230,19 +211,25 @@ abstainOnJoin nodeEra stakeKeyIsRegistered votingRequest
     | votingRequest /= NotVotedThisTime = Just $ Tx.Vote Abstain
     | otherwise = Nothing
 
--- Deleting this split is recorded unsafe in specs/5422-delete-era-split/sweep.md:
--- the duplicate-vote policy was decided against Conway's certificate space, not
--- Dijkstra's.
+-- | Refuse a join that the ledger would refuse or that would change nothing.
+--
+-- A join of the pool the wallet already delegates to changes something only
+-- when it comes with a vote delegation that is new. A request that names no
+-- vote ('NotVotedYet') is therefore allowed only where 'abstainOnJoin' adds
+-- Abstain to it, which is where the ledger rules of the era the node is in
+-- refuse a withdrawal without a vote delegation
+-- ('withdrawalVoteRuleInNodeEra'). Anywhere else the join would pay a fee for
+-- a certificate that changes nothing.
 guardJoin
-    :: Write.IsRecentEra era
-    => Write.RecentEra era
+    :: Read.EraValue Read.Era
+    -- ^ The era the node is in.
     -> Set PoolId
     -> WalletDelegation
     -> PoolId
     -> Maybe PoolRetirementEpochInfo
     -> VoteRequest
     -> Either ErrCannotJoin ()
-guardJoin era knownPools delegation pid mRetirementEpochInfo votedTheSameM = do
+guardJoin nodeEra knownPools delegation pid mRetirementEpochInfo votingRequest = do
     when (pid `Set.notMember` knownPools)
         $ Left (ErrNoSuchPool pid)
 
@@ -250,24 +237,20 @@ guardJoin era knownPools delegation pid mRetirementEpochInfo votedTheSameM = do
         when (currentEpoch info >= retirementEpoch info)
             $ Left (ErrNoSuchPool pid)
 
-    when ((null next) && isDelegatingTo (== pid) active) eraVotingLogic
+    when ((null next) && isDelegatingTo (== pid) active) rejoinVerdict
 
     when
         (not (null next) && isDelegatingTo (== pid) (last next))
-        eraVotingLogic
+        rejoinVerdict
   where
     WalletDelegation{active, next} = delegation
-    eraVotingLogic = case (era, votedTheSameM) of
-        (Write.RecentEraConway, NotVotedYet) ->
-            pure ()
-        (Write.RecentEraConway, NotVotedThisTime) ->
-            Left (ErrAlreadyDelegating pid)
-        (Write.RecentEraConway, VotedSameAsBefore) ->
-            Left (ErrAlreadyDelegatingVoting pid)
-        (Write.RecentEraConway, VotedDifferently) ->
-            pure ()
-        (Write.RecentEraDijkstra, _) ->
-            error "guardJoin: Dijkstra era not yet supported"
+    rejoinVerdict = case votingRequest of
+        NotVotedYet
+            | withdrawalVoteRuleInNodeEra nodeEra -> pure ()
+            | otherwise -> Left (ErrAlreadyDelegating pid)
+        NotVotedThisTime -> Left (ErrAlreadyDelegating pid)
+        VotedSameAsBefore -> Left (ErrAlreadyDelegatingVoting pid)
+        VotedDifferently -> pure ()
 
 {-----------------------------------------------------------------------------
     Quit stake pool
@@ -326,6 +309,15 @@ guardVoting optionalDelegationAction votingSameAgainM = do
         $ Left
         $ ErrAlreadyVoted
         $ snd (fromJust votingSameAgainM)
+
+-- | The refusal of a vote that repeats the vote delegation in force, in the
+-- era the transaction is built in. Conway answers with 'ErrWrongEra', the
+-- error its API clients receive for a repeated vote; Dijkstra answers with
+-- 'ErrAlreadyVoted' and the repeated target.
+repeatedVoteRefusal :: Write.RecentEra era -> DRep -> ErrCannotVote
+repeatedVoteRefusal era target = case era of
+    Write.RecentEraConway -> ErrWrongEra
+    Write.RecentEraDijkstra -> ErrAlreadyVoted target
 
 -- | Last scheduled 'next' status when present, otherwise 'active'.
 effectiveDelegationStatus
@@ -400,19 +392,18 @@ joinDRepVotingAction era targetDRep ledger dlg stakeKeyIsRegistered = do
     when (ledgerVoteRequestFor targetDRep ledger dlg == VotedSameAsBefore)
         $ Left
         $ ErrAlreadyVoted targetDRep
-    second (const votingAction) $ guardEraIsConway era
+    second (const votingAction) $ guardEraHasVoteDelegation era
   where
-    -- Deleting this split is recorded unsafe in specs/5422-delete-era-split/sweep.md:
-    -- era-blind acceptance would silence a rejection the Dijkstra certificate space
-    -- has not earned.
-    guardEraIsConway
+    -- Both recent eras delegate a vote with the Conway delegation
+    -- certificate, which Dijkstra keeps.
+    guardEraHasVoteDelegation
         :: Write.IsRecentEra era
         => Write.RecentEra era
         -> Either ErrCannotVote ()
-    guardEraIsConway Write.RecentEraConway =
+    guardEraHasVoteDelegation Write.RecentEraConway =
         Right ()
-    guardEraIsConway Write.RecentEraDijkstra =
-        error "guardEraIsConway: Dijkstra era not yet supported"
+    guardEraHasVoteDelegation Write.RecentEraDijkstra =
+        Right ()
 
     votingAction =
         if stakeKeyIsRegistered

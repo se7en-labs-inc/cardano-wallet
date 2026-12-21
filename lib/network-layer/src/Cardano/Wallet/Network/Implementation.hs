@@ -33,6 +33,8 @@ module Cardano.Wallet.Network.Implementation
 
       -- * Testing
     , RetryHandlers
+    , consensusGenTxFromTxRecent
+    , postedGenTx
     , recoveringNodeConnection
     , retryOnConnectionLost
     , handleIOException
@@ -50,6 +52,9 @@ import Cardano.Api
 import Cardano.Balance.Tx.Eras
     ( MaybeInRecentEra (..)
     )
+import Cardano.Crypto.Hash
+    ( hashToBytes
+    )
 import Cardano.Launcher.Node
     ( CardanoNodeConn
     , nodeSocketFile
@@ -57,8 +62,14 @@ import Cardano.Launcher.Node
 import Cardano.Ledger.Core
     ( txIdTx
     )
+import Cardano.Ledger.Hashes
+    ( extractHash
+    )
 import Cardano.Ledger.MempoolTx.Internal
     ( MempoolTx (UnsafeMkMempoolTx)
+    )
+import Cardano.Ledger.TxIn
+    ( TxId (..)
     )
 import Cardano.Network.NodeToClient
     ( ConnectionId (..)
@@ -182,7 +193,8 @@ import Control.Concurrent.Class.MonadSTM
     , writeTVar
     )
 import Control.Monad
-    ( forever
+    ( forM_
+    , forever
     , unless
     , void
     , when
@@ -771,11 +783,12 @@ postTxToQueue
         )
     -> Read.Tx era
     -> ExceptT ErrPostTx IO ()
-postTxToQueue tr txSubmissionQueue tx = do
-    liftIO $ traceWith tr $ MsgPostTx $ Read.serializeTx tx
+postTxToQueue tr txSubmissionQueue tx =
     case consensusGenTxFromTxRecent tx of
         Left e -> throwE e
         Right consensusGenTx -> do
+            forM_ (postedGenTx consensusGenTx) $ \(era, txid, bytes) ->
+                liftIO $ traceWith tr $ MsgPostGenTx era txid bytes
             let cmd = CmdSubmitTx consensusGenTx
             liftIO (send txSubmissionQueue cmd) >>= \case
                 SubmitSuccess -> pure ()
@@ -796,7 +809,44 @@ consensusGenTxFromTxRecent (Read.Tx tx) = case Read.theEra @era of
         Right
             $ Consensus.GenTxConway
             $ Consensus.ShelleyTx (txIdTx tx) (UnsafeMkMempoolTx tx)
+    Read.Dijkstra ->
+        Right
+            $ Consensus.GenTxDijkstra
+            $ Consensus.ShelleyTx (txIdTx tx) (UnsafeMkMempoolTx tx)
     era -> Left $ ErrPostTxEraUnsupported (Read.EraValue era)
+
+-- | The era, the transaction id and the transaction bytes of a transaction
+-- as it is posted to the node, or 'Nothing' for an era the wallet does not
+-- post in. The bytes are the mempool encoding inside the generalised
+-- transaction, the form the node decodes.
+postedGenTx
+    :: Consensus.GenTx (CardanoBlock StandardCrypto)
+    -> Maybe (Read.EraValue Read.Era, BS.ByteString, ByteString)
+postedGenTx = \case
+    Consensus.GenTxBabbage
+        (Consensus.ShelleyTx txid (UnsafeMkMempoolTx tx)) ->
+            Just
+                ( Read.EraValue Read.Babbage
+                , idBytes txid
+                , Read.serializeTx (Read.Tx tx :: Read.Tx Read.Babbage)
+                )
+    Consensus.GenTxConway
+        (Consensus.ShelleyTx txid (UnsafeMkMempoolTx tx)) ->
+            Just
+                ( Read.EraValue Read.Conway
+                , idBytes txid
+                , Read.serializeTx (Read.Tx tx :: Read.Tx Read.Conway)
+                )
+    Consensus.GenTxDijkstra
+        (Consensus.ShelleyTx txid (UnsafeMkMempoolTx tx)) ->
+            Just
+                ( Read.EraValue Read.Dijkstra
+                , idBytes txid
+                , Read.serializeTx (Read.Tx tx :: Read.Tx Read.Dijkstra)
+                )
+    _ -> Nothing
+  where
+    idBytes (TxId h) = hashToBytes (extractHash h)
 
 {-------------------------------------------------------------------------------
     NetworkClient
@@ -1571,6 +1621,8 @@ data Log where
            )
         -> Log
     MsgPostTx :: ByteString -> Log
+    MsgPostGenTx
+        :: Read.EraValue Read.Era -> BS.ByteString -> ByteString -> Log
     MsgNodeTip :: BlockHeader -> Log
     MsgProtocolParameters
         :: ProtocolParameters -> SlottingParameters -> Log
@@ -1612,6 +1664,14 @@ instance ToText Log where
             T.pack (show msg)
         MsgPostTx txbytes ->
             "Posting transaction, serialized as:\n" +| hexF txbytes |+ ""
+        MsgPostGenTx (Read.EraValue era) txid txbytes ->
+            "Posting transaction "
+                +| hexF txid
+                |+ " to the node in the "
+                +| T.pack (show era)
+                |+ " era, serialized as: "
+                +| hexF txbytes
+                |+ ""
         MsgLocalStateQuery client msg ->
             T.pack (show client <> " " <> show msg)
         MsgNodeTip bh ->
@@ -1684,6 +1744,7 @@ instance HasSeverityAnnotation Log where
         MsgConnectionStatus _client msg -> getSeverityAnnotation msg
         MsgTxSubmission{} -> Info
         MsgPostTx{} -> Debug
+        MsgPostGenTx{} -> Debug
         MsgLocalStateQuery{} -> Debug
         MsgNodeTip{} -> Debug
         MsgProtocolParameters{} -> Info

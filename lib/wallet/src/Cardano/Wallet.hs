@@ -1876,12 +1876,10 @@ manageRewardBalance
     -> DBLayer IO (SeqState n ShelleyKey)
     -> IO ()
 manageRewardBalance tr' netLayer db = do
-    watchNodeTip netLayer $ \nodeTip -> do
+    (acct, _, _) <- readRewardAccount db
+    watchRewardAccountBalance netLayer acct $ \nodeTip balance -> do
         traceWith tr $ MsgRewardBalanceQuery nodeTip
-        query <- do
-            (acct, _, _) <- readRewardAccount db
-            liftIO $ getCachedRewardAccountBalance netLayer acct
-        handleRewardAccountQuery tr db $ Right query
+        handleRewardAccountQuery tr db $ Right balance
     traceWith tr MsgRewardBalanceExited
   where
     tr = contramap MsgWallet tr'
@@ -1920,13 +1918,10 @@ manageSharedRewardBalance
     -> DBLayer IO (SharedState n SharedKey)
     -> IO ()
 manageSharedRewardBalance tr' netLayer db = do
-    watchNodeTip netLayer $ \nodeTip -> do
+    (acct, _, _) <- readRewardAccount @(SharedState n SharedKey) db
+    watchRewardAccountBalance netLayer acct $ \nodeTip balance -> do
         traceWith tr $ MsgRewardBalanceQuery nodeTip
-        query <- runExceptT $ do
-            (acct, _, _) <-
-                lift $ readRewardAccount @(SharedState n SharedKey) db
-            liftIO $ getCachedRewardAccountBalance netLayer acct
-        handleRewardAccountQuery tr db query
+        handleRewardAccountQuery tr db $ Right balance
     traceWith tr MsgRewardBalanceExited
   where
     tr = contramap MsgWallet tr'

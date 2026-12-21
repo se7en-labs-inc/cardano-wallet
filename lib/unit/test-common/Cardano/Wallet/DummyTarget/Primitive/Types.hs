@@ -172,6 +172,7 @@ dummyNetworkLayer =
         , postTx = err "postTx"
         , stakeDistribution = err "stakeDistribution"
         , getCachedRewardAccountBalance = err "getRewardCachedAccountBalance"
+        , watchRewardAccountBalance = err "watchRewardAccountBalance"
         , getCachedVoteDelegation = err "getCachedVoteDelegation"
         , fetchRewardAccountBalances = err "fetchRewardAccountBalances"
         , timeInterpreter = err "timeInterpreter"

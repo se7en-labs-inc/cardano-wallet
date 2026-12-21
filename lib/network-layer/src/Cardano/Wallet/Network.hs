@@ -189,6 +189,23 @@ data NetworkLayer m block = NetworkLayer
     -- If there is no cached value, it will return `Coin 0`, and add the
     -- account to the internal set of observed account, such that it will be
     -- fetched later.
+    , watchRewardAccountBalance
+        :: RewardAccount
+        -> (Read.ChainTip -> Coin -> m ())
+        -> m ()
+    -- ^ Observe the cached reward balance of an account.
+    --
+    -- The cache that 'getCachedRewardAccountBalance' reads is refreshed from
+    -- the ledger after each change of the node tip. The callback runs after
+    -- a completed refresh, not necessarily after every one, when the cache
+    -- holds a balance for the account. It receives the balance the cache
+    -- holds then and the tip of a completed refresh at or before the one
+    -- that fetched that balance, so the balance is never older than the tip
+    -- it comes with. The account is added to the observed accounts, so the
+    -- refresh after the next change of tip includes it.
+    --
+    -- This function should never finish, unless the callback throws an
+    -- exception, which will be rethrown by this function.
     , getCachedVoteDelegation
         :: RewardAccount
         -> m (Maybe VoteDelegation)

@@ -28,6 +28,8 @@ module Cardano.Wallet.Network.Implementation
     , Observer (query, startObserving, stopObserving)
     , newObserver
     , ObserverLog (..)
+    , refreshForever
+    , watchRefreshed
 
       -- * Testing
     , RetryHandlers
@@ -481,7 +483,7 @@ withNodeNetworkLayerBase
             connectDelegationRewardsClient
                 (handlers ClientDelegationRewards)
 
-        rewardsObserver <-
+        (rewardsObserver, rewardsRefreshedVar) <-
             newRewardBalanceFetcher tr readNodeTip queryRewardQ
 
         let readCurrentNodeEra = atomically $ readTMVar eraVar
@@ -549,6 +551,12 @@ withNodeNetworkLayerBase
                     _getStakeDelegDeposits queryRewardQ
                 , getCachedRewardAccountBalance =
                     _getCachedRewardAccountBalance rewardsObserver
+                , watchRewardAccountBalance = \account callback ->
+                    watchRefreshed rewardsObserver rewardsRefreshedVar account
+                        $ \tip state ->
+                            callback
+                                (fromOuroborosTip tip)
+                                (LSQ.rewardBalance state)
                 , getCachedVoteDelegation =
                     _getCachedVoteDelegation rewardsObserver
                 , fetchRewardAccountBalances =
@@ -1077,11 +1085,15 @@ newRewardBalanceFetcher
     -> STM IO (Tip (CardanoBlock StandardCrypto))
     -- ^ STM action for observing the current tip
     -> TQueue IO (LocalStateQueryCmd (CardanoBlock StandardCrypto) IO)
-    -> IO (Observer IO W.RewardAccount LSQ.RewardAccountState)
+    -> IO
+        ( Observer IO W.RewardAccount LSQ.RewardAccountState
+        , TVar IO (Maybe (Tip (CardanoBlock StandardCrypto)))
+        )
 newRewardBalanceFetcher tr readNodeTip queryRewardQ = do
     (ob, refresh) <- newObserver (contramap MsgObserverLog tr) fetch
-    link =<< async (observeForever readNodeTip refresh)
-    return ob
+    refreshedVar <- newTVarIO Nothing
+    link =<< async (refreshForever refreshedVar readNodeTip refresh)
+    return (ob, refreshedVar)
   where
     fetch
         :: Tip (CardanoBlock StandardCrypto)
@@ -1196,6 +1208,38 @@ newObserver tr fetch = do
                     $ traceWith tr
                     $ MsgDidChange values
                 atomically $ writeTVar cacheVar values
+
+-- | Run @refresh@ for the current value of @readEnv@ and again for each
+-- change of it. Each value is written to @refreshedVar@ once its refresh has
+-- returned, so @refreshedVar@ holds the value of the latest completed refresh.
+refreshForever
+    :: (MonadSTM m, Eq env)
+    => TVar m (Maybe env)
+    -> STM m env
+    -> (env -> m ())
+    -> m ()
+refreshForever refreshedVar readEnv refresh =
+    observeForever readEnv $ \env -> do
+        refresh env
+        atomically $ writeTVar refreshedVar (Just env)
+
+-- | Call back with the value an 'Observer' holds for a key after each refresh
+-- that 'refreshForever' completes and that holds a value for the key, with
+-- the value of the env that refresh was made for.
+--
+-- Reading the observer when the env changes, rather than when its refresh
+-- has completed, would see the values from before the change.
+watchRefreshed
+    :: (MonadSTM m, Eq env)
+    => Observer m key value
+    -> TVar m (Maybe env)
+    -> key
+    -> (env -> value -> m ())
+    -> m ()
+watchRefreshed ob refreshedVar key callback = do
+    startObserving ob key
+    observeForever (readTVar refreshedVar >>= maybe retry pure) $ \env ->
+        query ob key >>= mapM_ (callback env)
 
 {-------------------------------------------------------------------------------
     Codecs

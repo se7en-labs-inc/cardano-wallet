@@ -105,6 +105,9 @@ import Cardano.Wallet.Address.Derivation.Byron
 import Cardano.Wallet.Address.Derivation.Icarus
     ( IcarusKey (IcarusKey)
     )
+import Cardano.Wallet.Address.Derivation.SharedKey
+    ( SharedKey (SharedKey)
+    )
 import Cardano.Wallet.Address.Derivation.Shelley
     ( ShelleyKey (..)
     , generateKeyFromSeed
@@ -126,6 +129,12 @@ import Cardano.Wallet.Address.Discovery.Sequential
     , mkAddressPoolGap
     , mkSeqStateFromAccountXPub
     , purposeCIP1852
+    )
+import Cardano.Wallet.Address.Discovery.Shared
+    ( SharedState
+    )
+import Cardano.Wallet.Address.Keys.Shared
+    ( mkSharedStateFromAccountXPub
     )
 import Cardano.Wallet.Address.States.Features
     ( TestFeatures (..)
@@ -163,8 +172,15 @@ import Cardano.Wallet.DummyTarget.Primitive.Types
     )
 import Cardano.Wallet.Flavor
     ( CredFromOf
+    , KeyFlavorS (SharedKeyS)
     , KeyOf
-    , WalletFlavorS (ByronWallet, IcarusWallet, TestStateS)
+    , WalletFlavorS
+        ( ByronWallet
+        , IcarusWallet
+        , SharedWallet
+        , ShelleyWallet
+        , TestStateS
+        )
     )
 import Cardano.Wallet.Gen
     ( genMnemonic
@@ -172,6 +188,13 @@ import Cardano.Wallet.Gen
     )
 import Cardano.Wallet.Network
     ( NetworkLayer (..)
+    )
+import Cardano.Wallet.Network.Implementation
+    ( Observer (query, startObserving)
+    , ObserverLog (..)
+    , newObserver
+    , refreshForever
+    , watchRefreshed
     )
 import Cardano.Wallet.Network.RestorationMode
     ( RestorationPoint (..)
@@ -281,6 +304,9 @@ import Cardano.Wallet.Shelley.Transaction.Build
 import Cardano.Wallet.Shelley.Transaction.Unsigned
     ( toLedgerTxOut
     )
+import Cardano.Wallet.Tracing.Trace
+    ( traceInTVarIO
+    )
 import Cardano.Wallet.Transaction
     ( TransactionLayer (..)
     , Withdrawal (..)
@@ -305,7 +331,9 @@ import Control.Monad
     , forM_
     , guard
     , replicateM
+    , unless
     , void
+    , when
     )
 import Control.Monad.Class.MonadTime
     ( MonadMonotonicTimeNSec (..)
@@ -347,7 +375,8 @@ import Control.Monad.Trans.State.Strict
     , state
     )
 import Control.Tracer
-    ( natTracer
+    ( Tracer
+    , natTracer
     , nullTracer
     )
 import Cryptography.Hash.Core
@@ -481,6 +510,9 @@ import Test.Utils.Time
 import Test.Utils.Trace
     ( captureLogging'
     )
+import UnliftIO.Async
+    ( withAsync
+    )
 import UnliftIO.Concurrent
     ( MVar
     , modifyMVar
@@ -495,6 +527,7 @@ import UnliftIO.Concurrent
 import Prelude
 
 import qualified Cardano.Address.Crypto.Wallet as CC
+import qualified Cardano.Address.Script as CA
 import qualified Cardano.Balance.Tx.Eras as Write
     ( AnyRecentEra (AnyRecentEra)
     , Conway
@@ -539,6 +572,8 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Sequence.Strict as StrictSeq
 import qualified Data.Set as Set
 import qualified Data.Text as T
+import qualified UnliftIO.STM as STM
+import qualified UnliftIO.Timeout as Timeout
 
 spec :: Spec
 spec = describe "Cardano.WalletSpec" $ do
@@ -628,6 +663,21 @@ spec = describe "Cardano.WalletSpec" $ do
         it
             "LocalTxSubmission updates are limited in frequency"
             (property prop_throttle)
+
+    describe "manageRewardBalance"
+        $ it "stores the reward balance the ledger holds at each node tip"
+        $ do
+            WalletLayerFixture db _ _ <-
+                setupFixture ShelleyWallet testShelleyWallet
+            rewardBalanceFollowsLedger db $ \tr nl ->
+                W.manageRewardBalance tr nl db
+
+    describe "manageSharedRewardBalance"
+        $ it "stores the reward balance the ledger holds at each node tip"
+        $ do
+            db <- setupSharedRewardDB
+            rewardBalanceFollowsLedger db $ \tr nl ->
+                W.manageSharedRewardBalance tr nl db
 
     describe "assertIsVoting" $ do
         let keyAccount = FromKeyHash (BS.replicate 28 1)
@@ -1386,6 +1436,170 @@ byronWithRootKeyNoMigration = do
         Nothing ->
             expectationFailure
                 "credentials disappeared after Byron withRootKey"
+
+-- | Run a reward balance worker against a reward cache composed the way the
+-- node network layer composes it, whose ledger query returns only after the
+-- worker could have seen the new tip. The network layer serves the cache
+-- both ways a worker can read it: 'getCachedRewardAccountBalance' from a
+-- 'watchNodeTip' callback, and 'watchRewardAccountBalance'. At each tip, the
+-- stored balance must reach the ledger's balance at that tip, and every
+-- balance the worker stores must be the ledger's balance at the tip it
+-- stores it for.
+rewardBalanceFollowsLedger
+    :: DBLayer IO s
+    -> ( Tracer IO W.WalletWorkerLog
+         -> NetworkLayer IO Read.ConsensusBlock
+         -> IO ()
+       )
+    -- ^ The worker, given its tracer and network layer.
+    -> IO ()
+rewardBalanceFollowsLedger db worker = do
+    tipVar <- STM.newTVarIO (rewardTestTip 0)
+    refreshedVar <- STM.newTVarIO Nothing
+    observerLog <- STM.newTVarIO []
+    workerLog <- STM.newTVarIO []
+    (observer, refresh) <-
+        newObserver (traceInTVarIO observerLog) $ \tip accounts -> do
+            threadDelay 20_000
+            pure $ Just $ Map.fromSet (const $ ledgerRewardAt tip) accounts
+    let nl =
+            (mockNetworkLayer :: NetworkLayer IO Read.ConsensusBlock)
+                { watchNodeTip = onEachTip (STM.readTVar tipVar)
+                , getCachedRewardAccountBalance = \account -> do
+                    startObserving observer account
+                    fromMaybe (Coin 0) <$> query observer account
+                , watchRewardAccountBalance =
+                    watchRefreshed observer refreshedVar
+                }
+        refresher =
+            refreshForever refreshedVar (STM.readTVar tipVar) refresh
+    withAsync refresher $ \_ ->
+        withAsync (worker (traceInTVarIO workerLog) nl) $ \_ -> do
+            waitUntil "the worker to observe its reward account"
+                $ any isAddedObserver <$> STM.readTVarIO observerLog
+            forM_ [1 .. 5] $ \n -> do
+                STM.atomically $ STM.writeTVar tipVar (rewardTestTip n)
+                waitUntil ("the stored balance at block " <> show n)
+                    $ (== ledgerRewardAt (rewardTestTip n))
+                        <$> W.fetchRewardBalance db
+    stored <- storedPerTip . reverse <$> STM.readTVarIO workerLog
+    stored `shouldBe` [(tip, ledgerRewardAt tip) | (tip, _) <- stored]
+  where
+    -- Call back with the tip and again after each change of it, as the node
+    -- network layer's 'watchNodeTip' does.
+    onEachTip :: STM.STM Read.ChainTip -> (Read.ChainTip -> IO ()) -> IO ()
+    onEachTip readTip callback = go Nothing
+      where
+        go seen = do
+            tip <- STM.atomically $ do
+                tip <- readTip
+                when (Just tip == seen) STM.retrySTM
+                pure tip
+            callback tip
+            go (Just tip)
+
+    isAddedObserver :: ObserverLog RewardAccount Coin -> Bool
+    isAddedObserver = \case
+        MsgAddedObserver _ -> True
+        _ -> False
+
+    waitUntil :: String -> IO Bool -> IO ()
+    waitUntil what condition =
+        Timeout.timeout 5_000_000 poll
+            >>= maybe (expectationFailure $ "timed out waiting for " <> what) pure
+      where
+        poll = do
+            done <- condition
+            unless done $ threadDelay 1_000 >> poll
+
+    -- The tip and balance of each balance the worker stored, in order.
+    storedPerTip :: [W.WalletWorkerLog] -> [(Read.ChainTip, Coin)]
+    storedPerTip = \case
+        W.MsgWallet (W.MsgRewardBalanceQuery tip)
+            : W.MsgWallet (W.MsgRewardBalanceResult (Right balance))
+            : rest ->
+                (tip, balance) : storedPerTip rest
+        _ : rest -> storedPerTip rest
+        [] -> []
+
+-- | The tip of a chain whose block @n@ is in slot @n@.
+rewardTestTip :: Int -> Read.ChainTip
+rewardTestTip n =
+    Read.BlockTip
+        (Read.SlotNo $ fromIntegral n)
+        (fromJust $ Hash.hashFromBytes $ B8.replicate 32 'a')
+        (Read.BlockNo $ fromIntegral n)
+
+-- | The reward balance the ledger holds at a tip, one ada more at each block.
+ledgerRewardAt :: Read.ChainTip -> Coin
+ledgerRewardAt = \case
+    Read.GenesisTip -> Coin 0
+    Read.BlockTip _ _ (Read.BlockNo n) -> Coin $ 1_000_000 * fromIntegral n
+
+-- | A fixed (WalletId, WalletName, SeqState) for the reward balance worker.
+testShelleyWallet
+    :: (WalletId, WalletName, SeqState 'Mainnet ShelleyKey)
+testShelleyWallet =
+    ( WalletId (hash @BS.ByteString "reward-balance-test")
+    , WalletName "Reward Balance Test"
+    , mkSeqStateFromAccountXPub
+        testShelleyAccXPub
+        Nothing
+        purposeCIP1852
+        ( either
+            (error "testShelleyWallet: invalid gap")
+            id
+            (mkAddressPoolGap 20)
+        )
+        IncreasingChangeAddresses
+    )
+
+-- | A database holding a shared wallet whose delegation template gives it a
+-- reward account.
+setupSharedRewardDB :: IO (DBLayer IO (SharedState 'Mainnet SharedKey))
+setupSharedRewardDB = do
+    let initialState =
+            InitialState sharedState block0 RestorationPointAtGenesis
+    params <-
+        W.createWallet
+            dummyNetworkParameters
+            wid
+            (WalletName "Shared Reward Balance Test")
+            initialState
+    snd
+        <$> newBootDBLayerInMemory
+            SharedWallet
+            nullTracer
+            dummyTimeInterpreter
+            wid
+            params
+  where
+    wid = WalletId (hash @BS.ByteString "shared-reward-balance-test")
+    accXPub = getKey testShelleyAccXPub
+    template =
+        CA.ScriptTemplate
+            (Map.fromList [(CA.Cosigner 0, accXPub)])
+            (CA.RequireAllOf [CA.RequireSignatureOf (CA.Cosigner 0)])
+    sharedState =
+        mkSharedStateFromAccountXPub
+            SharedKeyS
+            (SharedKey accXPub)
+            minBound
+            IncreasingChangeAddresses
+            ( either
+                (error "setupSharedRewardDB: invalid gap")
+                id
+                (mkAddressPoolGap 20)
+            )
+            template
+            (Just template)
+
+testShelleyAccXPub :: ShelleyKey 'AccountK XPub
+testShelleyAccXPub =
+    ShelleyKey
+        $ toXPub
+        $ getKey
+        $ deriveAccountPrivateKey (preparePassphrase testPwd) testKey minBound
 
 -- | A fixed (WalletId, WalletName, SeqState) for Icarus migration tests.
 testIcarusWallet

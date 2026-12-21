@@ -37,6 +37,7 @@ import Cardano.DB.Sqlite
     )
 import Cardano.Wallet
     ( WalletException
+    , readTxWriteFormat
     )
 import Cardano.Wallet.Address.Derivation.Icarus
     ( IcarusKey
@@ -331,6 +332,9 @@ serveWallet
     block0
     beforeMainLoop = withSNetworkId network $ \sNetwork -> evalContT $ do
         lift cryptoInit
+        -- Refuse a misspelt transaction format setting at start, not at the
+        -- first transaction.
+        lift $ void readTxWriteFormat
         let netId = networkIdVal sNetwork
         lift $ case blockchainSource of
             NodeSource nodeConn _ _ ->

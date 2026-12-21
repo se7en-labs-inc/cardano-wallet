@@ -18,13 +18,17 @@ module Cardano.Wallet.Api.Types.Era
     , fromAnyCardanoEra
     , fromReadEra
     , toAnyCardanoEra
-    , allRecentEras
+    , recentErasFor
     )
 where
 
 import Cardano.Api
     ( AnyCardanoEra (AnyCardanoEra)
     , CardanoEra (..)
+    )
+import Cardano.Wallet.Network
+    ( TxWriteFormat
+    , txWriteEra
     )
 import Control.DeepSeq
     ( NFData
@@ -49,9 +53,6 @@ import Data.Function
     )
 import Data.List
     ( drop
-    )
-import Data.Maybe
-    ( Maybe (..)
     )
 import Data.Ord
     ( Ord
@@ -134,18 +135,17 @@ toAnyCardanoEra = \case
     ApiConway -> AnyCardanoEra ConwayEra
     ApiDijkstra -> AnyCardanoEra DijkstraEra
 
--- | The recent eras in which this wallet builds transactions.
-allRecentEras :: Set ApiEra
-allRecentEras =
-    Set.fromList
-        [ era
-        | x <- Set.toList Write.allRecentEras
-        , Just era <- [fromAnyRecentEra x]
-        ]
-
-fromAnyRecentEra :: Write.AnyRecentEra -> Maybe ApiEra
-fromAnyRecentEra = \case
-    Write.AnyRecentEra Write.RecentEraConway -> Just ApiConway
-    -- Dijkstra is a recent era of the ledger, but this wallet does not build
-    -- transactions in it, so it is not offered as a supported era.
-    Write.AnyRecentEra Write.RecentEraDijkstra -> Nothing
+-- | The eras in which this wallet builds transactions in the given format:
+-- for each recent era of the node, the era 'txWriteEra' writes in. With
+-- 'TxWriteConwayOnDijkstra' that is Conway alone, and with 'TxWriteInNodeEra'
+-- it is Conway and Dijkstra.
+recentErasFor :: TxWriteFormat -> Set ApiEra
+recentErasFor format =
+    Set.map
+        (fromReadEra . txWriteEra format . toReadEra)
+        Write.allRecentEras
+  where
+    toReadEra :: Write.AnyRecentEra -> Read.EraValue Read.Era
+    toReadEra = \case
+        Write.AnyRecentEra Write.RecentEraConway -> Read.EraValue Read.Conway
+        Write.AnyRecentEra Write.RecentEraDijkstra -> Read.EraValue Read.Dijkstra

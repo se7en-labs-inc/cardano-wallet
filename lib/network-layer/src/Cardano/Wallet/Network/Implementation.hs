@@ -35,6 +35,7 @@ module Cardano.Wallet.Network.Implementation
     , RetryHandlers
     , consensusGenTxFromTxRecent
     , postedGenTx
+    , postSealedTxWith
     , recoveringNodeConnection
     , retryOnConnectionLost
     , handleIOException
@@ -90,8 +91,11 @@ import Cardano.Wallet.Network
     , ErrFetchBlock (..)
     , ErrPostTx (..)
     , NetworkLayer (..)
+    , TxWriteFormat
     , mapChainFollower
     , mapChainSyncLog
+    , readTxWriteFormat
+    , sealedTxForPosting
     , withFollowStatsMonitoring
     )
 import Cardano.Wallet.Network.Implementation.Ouroboros
@@ -155,6 +159,9 @@ import Cardano.Wallet.Primitive.Types.StakePoolSummary
     )
 import Cardano.Wallet.Primitive.Types.Tx
     ( SealedTx (..)
+    )
+import Cardano.Wallet.Primitive.Types.Tx.SealedTx
+    ( sealedTxFromLedgerTx
     )
 import Cardano.Wallet.Tracing.Data.Severity
     ( Severity (..)
@@ -221,6 +228,7 @@ import Control.Monad.IO.Unlift
     )
 import Control.Monad.Trans.Except
     ( ExceptT (..)
+    , except
     , runExcept
     , throwE
     )
@@ -236,6 +244,9 @@ import Control.Tracer
     ( Tracer (..)
     , nullTracer
     , traceWith
+    )
+import Data.Bifunctor
+    ( first
     )
 import Data.ByteString.Lazy
     ( ByteString
@@ -546,9 +557,10 @@ withNodeNetworkLayerBase
                     slottingParamsLegacy
                         <$> atomically (readTMVar networkParamsVar)
                 , postSealedTx =
-                    _postSealedTx txSubmissionQ
+                    _postSealedTx readCurrentNodeEra txSubmissionQ
                 , postTx =
-                    postTxToQueue tr txSubmissionQ
+                    _postSealedTx readCurrentNodeEra txSubmissionQ
+                        . sealedTxFromLedgerTx
                 , listDReps =
                     bracketQuery "listDReps" tr
                         $ queryRewardQ `send` SomeLSQ LSQ.listDReps
@@ -676,13 +688,17 @@ withNodeNetworkLayerBase
                 cont $ atomically . putTMVar var
                 atomically $ readTMVar var
 
-        -- NOTE: only shelley-era transactions can be submitted: the stored
-        -- 'EraValue Read.Tx' carries the era so no query is needed.
-        _postSealedTx txSubmissionQueue tx = do
-            liftIO $ traceWith tr $ MsgPostTx $ BS.fromStrict $ serialisedTx tx
-            case unsafeReadTx tx of
-                Read.EraValue readTx ->
-                    postTxToQueue tr txSubmissionQueue readTx
+        -- Every transaction is posted through 'postSealedTxWith', which
+        -- chooses the era to post in from the format and the node's era.
+        _postSealedTx readNodeEra txSubmissionQueue tx = do
+            format <- liftIO readTxWriteFormat
+            nodeEra <- liftIO readNodeEra
+            postSealedTxWith tr format nodeEra (submitTo txSubmissionQueue) tx
+
+        submitTo txSubmissionQueue consensusGenTx =
+            send txSubmissionQueue (CmdSubmitTx consensusGenTx) <&> \case
+                SubmitSuccess -> Right ()
+                SubmitFail e -> Left $ T.pack $ show e
 
         _stakeDistribution queue coin = do
             liftIO $ traceWith tr $ MsgWillQueryRewardsForStake coin
@@ -770,36 +786,42 @@ withNodeNetworkLayerBase
                     fromRight NotResponding . runExcept . SP.syncProgress tol ti slot
                         <$> currentRelativeTime ti
 
--- | Post a 'Read.Tx' to submission queue.
-postTxToQueue
-    :: Read.IsEra era
-    => Tracer IO Log
-    -> TQueue
-        IO
-        ( LocalTxSubmissionCmd
-            (Consensus.GenTx (CardanoBlock StandardCrypto))
-            (ApplyTxErr (CardanoBlock StandardCrypto))
-            IO
-        )
-    -> Read.Tx era
+-- | Post a sealed transaction to the node through @submit@, in the era that
+-- 'sealedTxForPosting' chooses for the format and the node's era. The trace
+-- records the bytes the wallet holds and then the era, the id and the bytes
+-- of the transaction as it is posted.
+postSealedTxWith
+    :: Tracer IO Log
+    -> TxWriteFormat
+    -> Read.EraValue Read.Era
+    -- ^ The node's era.
+    -> (Consensus.GenTx (CardanoBlock StandardCrypto) -> IO (Either T.Text ()))
+    -- ^ Submit to the node: 'Left' carries the node's reason for refusing.
+    -> SealedTx
     -> ExceptT ErrPostTx IO ()
-postTxToQueue tr txSubmissionQueue tx =
-    case consensusGenTxFromTxRecent tx of
-        Left e -> throwE e
-        Right consensusGenTx -> do
-            forM_ (postedGenTx consensusGenTx) $ \(era, txid, bytes) ->
-                liftIO $ traceWith tr $ MsgPostGenTx era txid bytes
-            let cmd = CmdSubmitTx consensusGenTx
-            liftIO (send txSubmissionQueue cmd) >>= \case
-                SubmitSuccess -> pure ()
-                SubmitFail e ->
-                    throwE $ ErrPostTxValidationError $ T.pack $ show e
+postSealedTxWith tr format nodeEra submit sealed = do
+    liftIO
+        $ traceWith tr
+        $ MsgPostTx
+        $ BS.fromStrict
+        $ serialisedTx sealed
+    Read.EraValue tx <- except $ sealedTxForPosting format nodeEra sealed
+    consensusGenTx <-
+        except
+            $ first (ErrPostTxEraUnsupported format)
+            $ consensusGenTxFromTxRecent tx
+    forM_ (postedGenTx consensusGenTx) $ \(era, txid, bytes) ->
+        liftIO $ traceWith tr $ MsgPostGenTx era txid bytes
+    liftIO (submit consensusGenTx)
+        >>= either (throwE . ErrPostTxValidationError) pure
 
 consensusGenTxFromTxRecent
     :: forall era
      . Read.IsEra era
     => Read.Tx era
-    -> Either ErrPostTx (Consensus.GenTx (CardanoBlock StandardCrypto))
+    -> Either
+        (Read.EraValue Read.Era)
+        (Consensus.GenTx (CardanoBlock StandardCrypto))
 consensusGenTxFromTxRecent (Read.Tx tx) = case Read.theEra @era of
     Read.Babbage ->
         Right
@@ -813,7 +835,7 @@ consensusGenTxFromTxRecent (Read.Tx tx) = case Read.theEra @era of
         Right
             $ Consensus.GenTxDijkstra
             $ Consensus.ShelleyTx (txIdTx tx) (UnsafeMkMempoolTx tx)
-    era -> Left $ ErrPostTxEraUnsupported (Read.EraValue era)
+    era -> Left (Read.EraValue era)
 
 -- | The era, the transaction id and the transaction bytes of a transaction
 -- as it is posted to the node, or 'Nothing' for an era the wallet does not

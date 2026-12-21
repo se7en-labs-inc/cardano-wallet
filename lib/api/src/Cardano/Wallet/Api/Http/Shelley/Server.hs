@@ -2560,7 +2560,7 @@ signTransaction ctx (ApiT wid) body = do
             tl = wrk ^. W.transactionLayer @k
             nl = wrk ^. W.networkLayer
             sealedTxIn = body ^. #transaction . #getApiT
-        era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra nl
+        era <- liftIO $ W.currentTxWriteEra nl
         either (throwE . ErrWitnessTxSignTx) pure
             $ checkSealedTxForSigning era sealedTxIn
         db & \W.DBLayer{atomically, readCheckpoint} ->
@@ -3765,7 +3765,7 @@ decodeSharedTransaction
 decodeSharedTransaction ctx (ApiT wid) postData = do
     let ApiDecodeTransactionPostData (ApiT sealed) decryptMetadata = postData
     when (isJust decryptMetadata) $ error "not implemented"
-    era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra nl
+    era <- liftIO $ W.currentTxWriteEra nl
     ( txinsOutsPaths
         , collateralInsOutsPaths
         , outsPath
@@ -3951,7 +3951,7 @@ decodeTransaction
     (ApiT wid)
     postData = do
         let ApiDecodeTransactionPostData (ApiT sealed) decryptMetadata = postData
-        era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra netLayer
+        era <- liftIO $ W.currentTxWriteEra netLayer
         withWorkerCtx ctx wid liftE liftE $ \wrk -> do
             policyKeyM <-
                 fmap fst . eitherToMaybe <$> liftIO (W.readPolicyPublicKey wrk)
@@ -4133,7 +4133,7 @@ submitTransaction
 submitTransaction ctx apiw@(ApiT wid) apitx = do
     -- TODO: revisit/possibly set proper ttls in ADP-1193
     ttl <- liftIO $ W.transactionExpirySlot ti Nothing
-    era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra nl
+    era <- liftIO $ W.currentTxWriteEra nl
 
     let sealedTx = getApiT . (view #serialisedTxSealed) $ apitx
 
@@ -4282,7 +4282,7 @@ submitSharedTransaction
     -> Handler ApiTxId
 submitSharedTransaction ctx apiw@(ApiT wid) apitx = do
     ttl <- liftIO $ W.transactionExpirySlot ti Nothing
-    era <- liftIO $ W.txWriteEra <$> NW.currentNodeEra nl
+    era <- liftIO $ W.currentTxWriteEra nl
 
     let sealedTx = getApiT . (view #serialisedTxSealed) $ apitx
 

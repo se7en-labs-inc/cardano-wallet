@@ -2465,7 +2465,9 @@ components:
           description: |
             The era whose format the wallet builds the transaction in when it
             builds in this era. Absent when the wallet does not build in this
-            era.
+            era. For `dijkstra` it is `conway`, unless the wallet was started
+            with `CARDANO_WALLET_DIJKSTRA_TX_FORMAT=dijkstra`, which makes it
+            `dijkstra`.
 
     ApiWalletCapabilities: &ApiWalletCapabilities
       type: object
@@ -6827,6 +6829,8 @@ x-responsesSubmitTransaction: &responsesSubmitTransaction
             - <<: *errForeignTransaction
             - <<: *errMissingWitnessesInTransaction
             - <<: *errCreatedMultidelegationTransaction
+            - <<: *errUnsupportedEra
+            - <<: *errTxNotInNodeEra
 
 x-responsesPostExternalTransaction: &responsesPostExternalTransaction
   <<:
@@ -6834,6 +6838,14 @@ x-responsesPostExternalTransaction: &responsesPostExternalTransaction
     - *responsesErr406
     - *responsesErr415UnsupportedMediaType
     - *responsesErr425MempoolIsFull
+  403:
+    description: Forbidden
+    content:
+      application/json:
+        schema:
+          oneOf:
+            - <<: *errUnsupportedEra
+            - <<: *errTxNotInNodeEra
   202:
     description: Accepted
     content:

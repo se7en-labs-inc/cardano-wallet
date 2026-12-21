@@ -21,6 +21,15 @@
 -- submitted by the wallet, so only its block form is kept.
 module Cardano.Wallet.Shelley.MusashiVectorsSpec
     ( spec
+
+      -- * Vectors
+    , Vector (..)
+    , dijkstraSubmitted
+    , m2
+    , m5
+    , blockTx
+    , mempoolForm
+    , submittedBytes
     ) where
 
 import Cardano.Crypto.Hash

@@ -5,6 +5,7 @@
 
 module Cardano.Wallet.Api.Http.Server.Handlers.NetworkInformation
     ( getNetworkInformation
+    , getNetworkInformationInFormat
     , toApiWalletCapabilities
     , makeApiBlockReferenceFromHeader
     , makeApiSlotReference
@@ -96,7 +97,21 @@ getNetworkInformation
     -> NetworkLayer IO block
     -> ApiWalletMode
     -> Handler ApiNetworkInformation
-getNetworkInformation
+getNetworkInformation nid nl mode = do
+    format <- liftIO W.readTxWriteFormat
+    getNetworkInformationInFormat format nid nl mode
+
+-- | What 'getNetworkInformation' answers, for a wallet that writes
+-- transactions in the given format.
+getNetworkInformationInFormat
+    :: HasCallStack
+    => W.TxWriteFormat
+    -> NetworkId
+    -> NetworkLayer IO block
+    -> ApiWalletMode
+    -> Handler ApiNetworkInformation
+getNetworkInformationInFormat
+    format
     nid
     NetworkLayer
         { syncProgress
@@ -140,7 +155,7 @@ getNetworkInformation
                         )
                 , Api.walletMode = mode
                 , Api.walletCapabilities =
-                    Just $ toApiWalletCapabilities nodePP
+                    Just $ toApiWalletCapabilities format nodePP
                 }
       where
         ti :: TimeInterpreter (MaybeT IO)
@@ -158,8 +173,8 @@ getNetworkInformation
             let nextEpoch = EpochInfo (succ curEpoch) nextEpochStart
             return (tip, nextEpoch)
 
--- | What the wallet builds in each era a node can be in, given the node's
--- protocol parameters.
+-- | What the wallet builds in each era a node can be in, given the format it
+-- writes transactions in and the node's protocol parameters.
 --
 -- For the era the node is in, the answer is the build path's decision for the
 -- node's parameters. For an era the node is not in and whose parameters
@@ -169,9 +184,10 @@ getNetworkInformation
 -- given holds whatever parameters the chain carries when it reaches the era,
 -- also while the node is still syncing through earlier eras.
 toApiWalletCapabilities
-    :: Read.EraValue Read.PParams
+    :: W.TxWriteFormat
+    -> Read.EraValue Read.PParams
     -> Api.ApiWalletCapabilities
-toApiWalletCapabilities nodePP =
+toApiWalletCapabilities format nodePP =
     Api.ApiWalletCapabilities
         { Api.eras =
             Api.ApiEraBuilds
@@ -188,7 +204,8 @@ toApiWalletCapabilities nodePP =
             Api.ApiWalletFeatures
                 { -- A withdrawal request withdraws the whole reward balance.
                   Api.withdrawalAmount = False
-                , Api.walletAppliesDrepRule = W.withdrawalChecksVoteOnNode nodePP
+                , Api.walletAppliesDrepRule =
+                    W.withdrawalChecksVoteOnNode format nodePP
                 }
         }
   where
@@ -197,20 +214,20 @@ toApiWalletCapabilities nodePP =
         | era == Read.getEra nodePP =
             decided
                 $ either (const Nothing) (Just . W.buildEraOf)
-                $ W.pparamsForTxWriteInNodeEra nodePP
-        | W.buildInEraDependsOnPParams era =
+                $ W.pparamsForTxWriteInNodeEra format nodePP
+        | W.buildInEraDependsOnPParams format era =
             Api.ApiEraBuild
                 { Api.canBuild = Nothing
-                , Api.buildEra = ApiEra.fromReadEra <$> W.buildEraInNodeEra era
+                , Api.buildEra = ApiEra.fromReadEra <$> W.buildEraInNodeEra format era
                 }
         | otherwise =
-            decided $ W.buildEraInNodeEra era
+            decided $ W.buildEraInNodeEra format era
 
     decided :: Maybe (Read.EraValue Read.Era) -> Api.ApiEraBuild
-    decided format =
+    decided buildEra =
         Api.ApiEraBuild
-            { Api.canBuild = Just (isJust format)
-            , Api.buildEra = ApiEra.fromReadEra <$> format
+            { Api.canBuild = Just (isJust buildEra)
+            , Api.buildEra = ApiEra.fromReadEra <$> buildEra
             }
 
 makeApiBlockReferenceFromHeader

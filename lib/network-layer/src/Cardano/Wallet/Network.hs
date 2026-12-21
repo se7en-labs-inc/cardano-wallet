@@ -1,7 +1,11 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE Rank2Types #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 module Cardano.Wallet.Network
     ( -- * Interface
@@ -10,6 +14,15 @@ module Cardano.Wallet.Network
       -- * Errors
     , ErrPostTx (..)
     , ErrFetchBlock (..)
+
+      -- * Transaction format
+    , TxWriteFormat (..)
+    , txWriteFormatVariable
+    , parseTxWriteFormat
+    , txWriteFormatFromEnv
+    , readTxWriteFormat
+    , txWriteEra
+    , sealedTxForPosting
 
       -- * Chain following
     , ChainFollower (..)
@@ -29,6 +42,9 @@ module Cardano.Wallet.Network
 import Cardano.Balance.Tx.Eras
     ( MaybeInRecentEra
     )
+import Cardano.Read.Ledger.Tx.ScriptValidity
+    ( getEraScriptValidity
+    )
 import Cardano.Slotting.Slot
     ( SlotNo (..)
     )
@@ -44,6 +60,9 @@ import Cardano.Wallet.Network.Logging
     , mapChainSyncLog
     , updateStats
     , withFollowStatsMonitoring
+    )
+import Cardano.Wallet.Primitive.Ledger.Read.Tx.Features.ScriptValidity
+    ( getScriptValidity
     )
 import Cardano.Wallet.Primitive.Slotting
     ( PastHorizonException
@@ -74,6 +93,15 @@ import Cardano.Wallet.Primitive.Types.StakePoolSummary
     )
 import Cardano.Wallet.Primitive.Types.Tx.SealedTx
     ( SealedTx
+    , sealedTxFromBytes'
+    , serialisedTx
+    , unsafeReadTx
+    )
+import Cardano.Wallet.Primitive.Types.Tx.Tx
+    ( TxScriptValidity (..)
+    )
+import Control.Exception
+    ( throwIO
     )
 import Control.Monad.Trans.Except
     ( ExceptT (..)
@@ -98,6 +126,9 @@ import Data.Text.Class
     )
 import GHC.Generics
     ( Generic
+    )
+import System.Environment
+    ( lookupEnv
     )
 import Prelude
 
@@ -333,7 +364,15 @@ mapChainFollower fpoint12 fpoint21 ftip fblocks cf =
 data ErrPostTx
     = ErrPostTxValidationError Text
     | ErrPostTxMempoolFull
-    | ErrPostTxEraUnsupported (Read.EraValue Read.Era)
+    | -- | The transaction is in an era the wallet does not post in with the
+      -- given format.
+      ErrPostTxEraUnsupported TxWriteFormat (Read.EraValue Read.Era)
+    | -- | The bytes are not a transaction of the node's era, the era the
+      -- wallet posts in with 'TxWriteInNodeEra'.
+      ErrPostTxNotInNodeEra (Read.EraValue Read.Era)
+    | -- | The transaction's @is_valid@ flag is false, which a Dijkstra node
+      -- does not accept in a submitted transaction.
+      ErrPostTxScriptInvalidInDijkstra
     deriving (Generic, Show, Eq)
 
 instance ToText ErrPostTx where
@@ -341,10 +380,147 @@ instance ToText ErrPostTx where
         ErrPostTxValidationError msg -> msg
         ErrPostTxMempoolFull ->
             "mempool was full and refused posted transaction"
-        ErrPostTxEraUnsupported (Read.EraValue unsupported) ->
+        ErrPostTxEraUnsupported format (Read.EraValue unsupported) ->
             "Submitted transaction was in "
                 <> T.pack (show unsupported)
                 <> " era, which is not supported"
+                <> case (format, unsupported) of
+                    (TxWriteConwayOnDijkstra, Read.Dijkstra) ->
+                        "; the wallet posts transactions in the Dijkstra"
+                            <> " format only when "
+                            <> T.pack txWriteFormatVariable
+                            <> " is dijkstra"
+                    _ -> ""
+        ErrPostTxNotInNodeEra (Read.EraValue nodeEra) ->
+            "The transaction cannot be read as a transaction of the "
+                <> T.pack (show nodeEra)
+                <> " era, the era of the node, so it was not posted."
+        ErrPostTxScriptInvalidInDijkstra ->
+            "The transaction's is_valid flag is false. A Dijkstra node"
+                <> " accepts a submitted transaction only without the flag or"
+                <> " with the flag true, so it was not posted."
+
+{-------------------------------------------------------------------------------
+    Transaction format
+-------------------------------------------------------------------------------}
+
+-- | The format the wallet writes transactions in when the node is in
+-- Dijkstra.
+data TxWriteFormat
+    = -- | Write transactions in the node's era, so in the Dijkstra format on
+      -- a Dijkstra node.
+      TxWriteInNodeEra
+    | -- | Write transactions in the Conway format, also on a Dijkstra node,
+      -- which accepts a Conway transaction whose @is_valid@ flag is true.
+      TxWriteConwayOnDijkstra
+    deriving (Bounded, Enum, Eq, Show)
+
+-- | The environment variable that selects the 'TxWriteFormat': @conway@ for
+-- 'TxWriteConwayOnDijkstra', the default, or @dijkstra@ for
+-- 'TxWriteInNodeEra'.
+txWriteFormatVariable :: String
+txWriteFormatVariable = "CARDANO_WALLET_DIJKSTRA_TX_FORMAT"
+
+parseTxWriteFormat :: String -> Maybe TxWriteFormat
+parseTxWriteFormat = \case
+    "dijkstra" -> Just TxWriteInNodeEra
+    "conway" -> Just TxWriteConwayOnDijkstra
+    _ -> Nothing
+
+-- | The 'TxWriteFormat' that a value of 'txWriteFormatVariable' selects.
+--
+-- An unset variable selects 'TxWriteConwayOnDijkstra', and so does an empty
+-- value: assigning an empty value removes the variable on Windows, so an empty
+-- value is unset on every platform. Any value other than @dijkstra@ or
+-- @conway@ is refused, so that a misspelt setting does not silently select a
+-- format.
+txWriteFormatFromEnv :: Maybe String -> Either String TxWriteFormat
+txWriteFormatFromEnv = \case
+    Nothing -> Right TxWriteConwayOnDijkstra
+    Just "" -> Right TxWriteConwayOnDijkstra
+    Just value ->
+        maybe (Left $ invalid value) Right (parseTxWriteFormat value)
+  where
+    invalid value =
+        txWriteFormatVariable
+            <> " must be \"dijkstra\" or \"conway\", not "
+            <> show value
+
+-- | Read the 'TxWriteFormat' from 'txWriteFormatVariable', as
+-- 'txWriteFormatFromEnv' decides. A refused value is thrown as a user error.
+readTxWriteFormat :: IO TxWriteFormat
+readTxWriteFormat =
+    lookupEnv txWriteFormatVariable
+        >>= either (throwIO . userError) pure . txWriteFormatFromEnv
+
+-- | The latest era in which the wallet reads back a transaction it has sealed,
+-- given the node's era.
+--
+-- With 'TxWriteInNodeEra' that is the node's era, so on a Dijkstra node a
+-- transaction is read back, signed, decoded and submitted as a Dijkstra
+-- transaction.
+--
+-- With 'TxWriteConwayOnDijkstra' the wallet writes transactions in the Conway
+-- format, also when the node is in Dijkstra. The Dijkstra decoder accepts
+-- Conway's encoding, so with the node's era as the latest candidate a sealed
+-- Conway transaction would be read back as a Dijkstra transaction, then
+-- signed, decoded and submitted as one. Reading no later than Conway keeps it
+-- a Conway transaction throughout.
+txWriteEra
+    :: TxWriteFormat -> Read.EraValue Read.Era -> Read.EraValue Read.Era
+txWriteEra TxWriteInNodeEra era = era
+txWriteEra TxWriteConwayOnDijkstra era = case era of
+    Read.EraValue Read.Dijkstra -> Read.EraValue Read.Conway
+    _ -> era
+
+-- | The transaction the wallet posts to the node for a sealed transaction,
+-- given the format and the node's era. Every transaction that the network
+-- layer posts is chosen here, whether the wallet built it, a client
+-- submitted its bytes or it was read back from the database for
+-- resubmission.
+--
+-- With 'TxWriteConwayOnDijkstra' a transaction is posted in the era it is held
+-- in, and a transaction held as Dijkstra, which only bytes Conway cannot
+-- decode give, is refused, so that nothing is posted in the Dijkstra format.
+--
+-- With 'TxWriteInNodeEra' the bytes are read again with the node's era as the
+-- latest. A transaction is then posted in the node's era whatever era it is
+-- held in: 'sealedTxFromBytes' reads bytes that both Conway and Dijkstra
+-- accept as Conway, and that is how transactions submitted as bytes and
+-- transactions read back from the database are held. On a Dijkstra node a
+-- transaction that the Dijkstra decoder refuses is not posted. Its
+-- @is_valid@ flag may be false, which a Dijkstra mempool does not accept, or
+-- it may hold something Dijkstra no longer has, such as a registration
+-- certificate without a deposit.
+sealedTxForPosting
+    :: TxWriteFormat
+    -> Read.EraValue Read.Era
+    -- ^ The node's era.
+    -> SealedTx
+    -> Either ErrPostTx (Read.EraValue Read.Tx)
+sealedTxForPosting format nodeEra sealed = case format of
+    TxWriteConwayOnDijkstra -> case unsafeReadTx sealed of
+        Read.EraValue (tx :: Read.Tx era) -> case Read.theEra @era of
+            Read.Dijkstra ->
+                Left
+                    $ ErrPostTxEraUnsupported format (Read.EraValue Read.Dijkstra)
+            _ -> Right (Read.EraValue tx)
+    TxWriteInNodeEra ->
+        case sealedTxFromBytes' nodeEra (serialisedTx sealed) of
+            Left _ -> Left $ ErrPostTxNotInNodeEra nodeEra
+            Right resealed -> case (nodeEra, unsafeReadTx resealed) of
+                (Read.EraValue Read.Dijkstra, Read.EraValue (tx :: Read.Tx era)) ->
+                    case Read.theEra @era of
+                        Read.Dijkstra -> Right (Read.EraValue tx)
+                        Read.Conway
+                            | scriptInvalid tx ->
+                                Left ErrPostTxScriptInvalidInDijkstra
+                        _ -> Left $ ErrPostTxNotInNodeEra nodeEra
+                (_, tx) -> Right tx
+  where
+    scriptInvalid :: Read.IsEra era => Read.Tx era -> Bool
+    scriptInvalid tx =
+        getScriptValidity (getEraScriptValidity tx) == Just TxScriptInvalid
 
 -- | Error while trying to retrieve a block
 newtype ErrFetchBlock = ErrNoBlockAt Read.ChainPoint

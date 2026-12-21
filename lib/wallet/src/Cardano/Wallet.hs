@@ -155,6 +155,12 @@ module Cardano.Wallet
     , selectionToUnsignedTx
     , readNodeTipStateForTxWrite
     , readNodeTipStateForTxWriteWithEra
+    , readNodeTipStateForTxWriteInFormat
+    , TxWriteFormat (..)
+    , txWriteFormatVariable
+    , parseTxWriteFormat
+    , txWriteFormatFromEnv
+    , readTxWriteFormat
     , pparamsForTxWrite
     , pparamsForTxWriteInNodeEra
     , buildEraInNodeEra
@@ -162,6 +168,7 @@ module Cardano.Wallet
     , buildInEraDependsOnPParams
     , withdrawalChecksVoteOnNode
     , txWriteEra
+    , currentTxWriteEra
     , buildSignSubmitTransaction
     , buildTransaction
     , buildAndSignTransaction
@@ -508,7 +515,13 @@ import Cardano.Wallet.Network
     , ChainFollower (..)
     , ErrPostTx (..)
     , NetworkLayer (..)
+    , TxWriteFormat (..)
     , mapChainFollower
+    , parseTxWriteFormat
+    , readTxWriteFormat
+    , txWriteEra
+    , txWriteFormatFromEnv
+    , txWriteFormatVariable
     )
 import Cardano.Wallet.Network.RestorationMode
     ( RestorationPoint (..)
@@ -2517,9 +2530,11 @@ type MakeRewardAccountBuilder k =
 
 data ErrWriteTxEra
     = -- | Node is not synced enough or on an unsupported testnet in an older era.
-      ErrNodeNotYetInRecentEra String
-    | -- | The node is in a recent era that the wallet does not yet support.
-      ErrEraNotYetSupported String
+      -- The format decides the eras the wallet writes transactions in.
+      ErrNodeNotYetInRecentEra TxWriteFormat String
+    | -- | The node is in a recent era that the wallet cannot write transactions
+      -- for in the given format.
+      ErrEraNotYetSupported TxWriteFormat String
     | -- | The provided partial tx is not deserialisable as a tx in the era of the
       -- node.
       --
@@ -2543,8 +2558,9 @@ readNodeTipStateForTxWrite netLayer = do
 --
 -- The era and the parameters come from one read of the node's protocol
 -- parameters, so they belong to the same ledger state. The era is the one
--- the node's parameters are in, before 'pparamsForTxWrite' downgrades them to
--- the era the wallet builds in.
+-- the node's parameters are in, which is not the era the wallet builds in when
+-- 'pparamsForTxWrite' downgrades them. The format is the one that
+-- 'readTxWriteFormat' selects.
 readNodeTipStateForTxWriteWithEra
     :: NetworkLayer IO block
     -> IO
@@ -2553,12 +2569,26 @@ readNodeTipStateForTxWriteWithEra
         , TimeTranslation
         )
 readNodeTipStateForTxWriteWithEra netLayer = do
+    format <- readTxWriteFormat
+    readNodeTipStateForTxWriteInFormat format netLayer
+
+-- | What 'readNodeTipStateForTxWriteWithEra' reads, for a wallet that writes
+-- transactions in the given format.
+readNodeTipStateForTxWriteInFormat
+    :: TxWriteFormat
+    -> NetworkLayer IO block
+    -> IO
+        ( Read.EraValue Read.Era
+        , Write.PParamsInAnyRecentEra
+        , TimeTranslation
+        )
+readNodeTipStateForTxWriteInFormat format netLayer = do
     timeTranslation <- toTimeTranslation (timeInterpreter netLayer)
     nodePP <- currentPParams netLayer
     either
         (throwIO . ExceptionWriteTxEra)
         (pure . (Read.getEra nodePP,,timeTranslation))
-        (pparamsForTxWriteInNodeEra nodePP)
+        (pparamsForTxWriteInNodeEra format nodePP)
 
 -- | The protocol parameters the wallet builds a transaction with, given the
 -- node's protocol parameters in whichever era the node is in, or why it does
@@ -2566,29 +2596,35 @@ readNodeTipStateForTxWriteWithEra netLayer = do
 -- 'pparamsForTxWrite' refuses its parameters.
 --
 -- 'readNodeTipStateForTxWriteWithEra' builds with the result, and the network
--- information endpoint reports it, so both make the same decision.
+-- information endpoint reports it in the same format, so both make the same
+-- decision.
 pparamsForTxWriteInNodeEra
-    :: Read.EraValue Read.PParams
+    :: TxWriteFormat
+    -> Read.EraValue Read.PParams
     -> Either ErrWriteTxEra Write.PParamsInAnyRecentEra
-pparamsForTxWriteInNodeEra nodePP =
+pparamsForTxWriteInNodeEra format nodePP =
     case toRecentEraGADT (Read.applyEraFun pparamsInRecentEra nodePP) of
-        Left nopp -> Left $ ErrNodeNotYetInRecentEra nopp
-        Right pp -> pparamsForTxWrite pp
+        Left nopp -> Left $ ErrNodeNotYetInRecentEra format nopp
+        Right pp -> pparamsForTxWrite format pp
 
 -- | The era whose format the wallet builds a transaction in when the node is
 -- in the given era, or 'Nothing' where the wallet does not build there: the
--- recent eras of 'pparamsInRecentEra', each in the era of the parameters that
+-- recent eras of 'pparamsInRecentEra', each in the era that 'txWriteEra' reads
+-- a transaction back in, which is the era of the parameters that
 -- 'pparamsForTxWrite' builds with when it accepts the node's parameters.
-buildEraInNodeEra :: Read.EraValue Read.Era -> Maybe (Read.EraValue Read.Era)
-buildEraInNodeEra (Read.EraValue era) = case era of
+buildEraInNodeEra
+    :: TxWriteFormat
+    -> Read.EraValue Read.Era
+    -> Maybe (Read.EraValue Read.Era)
+buildEraInNodeEra format nodeEra@(Read.EraValue era) = case era of
     Read.Byron -> Nothing
     Read.Shelley -> Nothing
     Read.Allegra -> Nothing
     Read.Mary -> Nothing
     Read.Alonzo -> Nothing
     Read.Babbage -> Nothing
-    Read.Conway -> Just $ Read.EraValue Read.Conway
-    Read.Dijkstra -> Just $ Read.EraValue Read.Conway
+    Read.Conway -> Just $ txWriteEra format nodeEra
+    Read.Dijkstra -> Just $ txWriteEra format nodeEra
 
 -- | The era whose format the wallet builds a transaction in with the given
 -- parameters.
@@ -2598,11 +2634,13 @@ buildEraOf (Write.PParamsInAnyRecentEra era _) = case era of
     Write.RecentEraDijkstra -> Read.EraValue Read.Dijkstra
 
 -- | Whether the node's protocol parameters decide if the wallet builds a
--- transaction when the node is in the given era: 'pparamsForTxWrite' accepts
--- some parameters of Dijkstra and refuses others. In every other era
--- 'buildEraInNodeEra' is the answer for all parameters.
-buildInEraDependsOnPParams :: Read.EraValue Read.Era -> Bool
-buildInEraDependsOnPParams (Read.EraValue era) = case era of
+-- transaction when the node is in the given era: with
+-- 'TxWriteConwayOnDijkstra', 'pparamsForTxWrite' accepts some parameters of
+-- Dijkstra and refuses others. In every other era, and in every era with
+-- 'TxWriteInNodeEra', 'buildEraInNodeEra' is the answer for all parameters.
+buildInEraDependsOnPParams
+    :: TxWriteFormat -> Read.EraValue Read.Era -> Bool
+buildInEraDependsOnPParams format (Read.EraValue era) = case era of
     Read.Byron -> False
     Read.Shelley -> False
     Read.Allegra -> False
@@ -2610,30 +2648,36 @@ buildInEraDependsOnPParams (Read.EraValue era) = case era of
     Read.Alonzo -> False
     Read.Babbage -> False
     Read.Conway -> False
-    Read.Dijkstra -> True
+    Read.Dijkstra -> format == TxWriteConwayOnDijkstra
 
 -- | Whether 'assertIsVoting' checks the vote delegation of a withdrawal from
 -- a key-hash reward account that the wallet builds with the node's protocol
 -- parameters: 'withdrawalChecksVote' for the era the node is in and the
 -- protocol version of the parameters 'pparamsForTxWriteInNodeEra' gives.
 -- False where the wallet does not build.
-withdrawalChecksVoteOnNode :: Read.EraValue Read.PParams -> Bool
-withdrawalChecksVoteOnNode nodePP = case pparamsForTxWriteInNodeEra nodePP of
-    Left _ -> False
-    Right (Write.PParamsInAnyRecentEra era pp) ->
-        withdrawalChecksVote (Read.getEra nodePP) (protocolVersionOf era pp)
+withdrawalChecksVoteOnNode
+    :: TxWriteFormat -> Read.EraValue Read.PParams -> Bool
+withdrawalChecksVoteOnNode format nodePP =
+    case pparamsForTxWriteInNodeEra format nodePP of
+        Left _ -> False
+        Right (Write.PParamsInAnyRecentEra era pp) ->
+            withdrawalChecksVote (Read.getEra nodePP) (protocolVersionOf era pp)
 
 -- | The protocol parameters the wallet builds a transaction with, given the
--- protocol parameters of the node's era.
+-- protocol parameters of the node's era. Their era is the era the wallet
+-- builds, balances and signs the transaction in.
 --
--- The wallet builds, balances and signs transactions in the Conway format, also
+-- With 'TxWriteInNodeEra' that is the node's era, and the parameters are the
+-- node's own.
+--
+-- With 'TxWriteConwayOnDijkstra' the wallet builds in the Conway format also
 -- when the node is in Dijkstra. A Dijkstra node decodes a submitted Conway
 -- transaction with the Dijkstra decoder, which accepts Conway's four-element
 -- encoding when its @is_valid@ flag is @true@, and validates the result under
 -- the Dijkstra rules. The transaction id is the hash of the body bytes, so it
 -- does not change.
 --
--- Dijkstra parameters are therefore downgraded to Conway parameters with the
+-- Dijkstra parameters are then downgraded to Conway parameters with the
 -- ledger's 'Ledger.downgradePParams', which keeps every parameter the two eras
 -- share, protocol version included, and drops the Dijkstra-only ones.
 --
@@ -2645,14 +2689,16 @@ withdrawalChecksVoteOnNode nodePP = case pparamsForTxWriteInNodeEra nodePP of
 -- refused when the Dijkstra tiers could charge more than Conway's for the same
 -- reference scripts.
 pparamsForTxWrite
-    :: Write.PParamsInAnyRecentEra
+    :: TxWriteFormat
+    -> Write.PParamsInAnyRecentEra
     -> Either ErrWriteTxEra Write.PParamsInAnyRecentEra
-pparamsForTxWrite = \case
+pparamsForTxWrite TxWriteInNodeEra = Right
+pparamsForTxWrite TxWriteConwayOnDijkstra = \case
     Write.PParamsInAnyRecentEra Write.RecentEraDijkstra pp
         | refScriptTiersNoDearer pp conwayPP ->
             Right $ Write.PParamsInAnyRecentEra Write.RecentEraConway conwayPP
         | otherwise ->
-            Left $ ErrEraNotYetSupported "Dijkstra"
+            Left $ ErrEraNotYetSupported TxWriteConwayOnDijkstra "Dijkstra"
       where
         conwayPP = Ledger.downgradePParams () pp
     pp ->
@@ -2668,19 +2714,12 @@ pparamsForTxWrite = \case
             && unNonZero (dijkstraPP ^. ppRefScriptCostStrideG)
                 >= unNonZero (conwayPP ^. ppRefScriptCostStrideG)
 
--- | The latest era in which the wallet reads back a transaction it has sealed,
--- given the node's era.
---
--- The wallet writes transactions in the Conway format, also when the node is
--- in Dijkstra (see 'pparamsForTxWrite'). The Dijkstra decoder accepts Conway's
--- encoding, so with the node's era as the latest candidate a sealed Conway
--- transaction would be read back as a Dijkstra transaction, then signed,
--- decoded and submitted as one. Reading no later than Conway keeps it a Conway
--- transaction throughout.
-txWriteEra :: Read.EraValue Read.Era -> Read.EraValue Read.Era
-txWriteEra = \case
-    Read.EraValue Read.Dijkstra -> Read.EraValue Read.Conway
-    era -> era
+-- | The 'txWriteEra' of the node's current era, in the 'TxWriteFormat' that
+-- 'readTxWriteFormat' selects.
+currentTxWriteEra
+    :: NetworkLayer IO block -> IO (Read.EraValue Read.Era)
+currentTxWriteEra netLayer =
+    txWriteEra <$> readTxWriteFormat <*> currentNodeEra netLayer
 
 -- | Filter protocol parameters for recent eras.
 pparamsInRecentEra
@@ -2767,10 +2806,10 @@ balanceTx wrk pp timeTranslation partialTx = do
     -- rolling back to a previous era should be impossible, we know 'IsRecentEra
     -- era => IsRecentEra eraOfUTxO'.
     --
-    -- A node in Dijkstra returns Dijkstra outputs while the wallet builds in
-    -- Conway (see 'pparamsForTxWrite'). Converting such an output fails only
-    -- when it holds what Conway cannot express: an inline PlutusV4 script or a
-    -- native script with a guard.
+    -- A node in Dijkstra returns Dijkstra outputs, which the wallet converts
+    -- when it builds in Conway (see 'pparamsForTxWrite'). Converting such an
+    -- output fails only when it holds what Conway cannot express: an inline
+    -- PlutusV4 script or a native script with a guard.
     forceUTxOToEra
         :: Write.MaybeInRecentEra Write.UTxO
         -> IO (Write.UTxO era)
@@ -3758,9 +3797,12 @@ submitExternalTx
     -> SealedTx
     -> ExceptT ErrPostTx IO TxId
 submitExternalTx tr nw tl sealedTx = do
-    -- FIXME: We read the current era to constrain the @sealedTx@ **twice**:
-    -- once here for decodeTx, and once in postSealedTx before submitting.
-    era <- liftIO $ txWriteEra <$> currentNodeEra nw
+    -- The id reported is taken from the transaction read in the era the wallet
+    -- writes in. Whether and how the transaction is posted is decided in
+    -- postSealedTx, from the same format and the node's era. Both read the
+    -- same body bytes, and the id is their hash, so the id reported is the id
+    -- of what is posted.
+    era <- liftIO $ currentTxWriteEra nw
     let tx = walletTx $ decodeTx tl era sealedTx
         txid = tx ^. #txId
     _ <- traceResult (MsgSubmitExternalTx txid >$< tr) $ do
@@ -3878,7 +3920,8 @@ assertIsVoting nl DBLayer{..} nodeEra era pp = \case
 
 -- | The protocol version of the parameters the wallet builds with, in either
 -- format it can build in.
-protocolVersionOf :: Write.RecentEra era -> Write.PParams era -> ProtVer
+protocolVersionOf
+    :: Write.RecentEra era -> Write.PParams era -> ProtVer
 protocolVersionOf era pp = case era of
     Write.RecentEraConway -> pp ^. ppProtocolVersionL
     Write.RecentEraDijkstra -> pp ^. ppProtocolVersionL

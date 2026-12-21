@@ -28,15 +28,15 @@ import Cardano.Ledger.Core
 import Cardano.Slotting.Slot
     ( EpochNo (..)
     )
+import Cardano.Wallet.Api.Http.Server.Handlers.NetworkInformation
+    ( getNetworkInformationInFormat
+    , toApiWalletCapabilities
+    )
 import Cardano.Wallet.Api.Http.Shelley.Server
     ( IsServerError (..)
     , depositReturnedFromCertificates
     , getNetworkClock
-    , getNetworkInformation
     , liftHandler
-    )
-import Cardano.Wallet.Api.Http.Server.Handlers.NetworkInformation
-    ( toApiWalletCapabilities
     )
 import Cardano.Wallet.Api.Types
     ( ApiEraBuild (..)
@@ -48,6 +48,7 @@ import Cardano.Wallet.Api.Types
     )
 import Cardano.Wallet.Api.Types.Era
     ( ApiEra (..)
+    , fromReadEra
     )
 import Cardano.Wallet.Application.Server
     ( Listen (..)
@@ -278,6 +279,9 @@ serverSpec = describe "API Server" $ do
 
 networkInfoSpec :: Spec
 networkInfoSpec = describe "getNetworkInformation" $ do
+    -- 'getNetworkInformation' reads the write format from the process
+    -- environment, which the write format spec changes while this one runs, so
+    -- these specs name the format.
     it
         "doesn't return 500 when the time interpreter horizon is behind\
         \ the current time"
@@ -293,7 +297,11 @@ networkInfoSpec = describe "getNetworkInformation" $ do
                 Right info <-
                     run
                         $ runHandler
-                        $ getNetworkInformation (NTestnet 1) nl Node
+                        $ getNetworkInformationInFormat
+                            W.TxWriteConwayOnDijkstra
+                            (NTestnet 1)
+                            nl
+                            Node
 
                 --  0              20
                 --  *               |        *
@@ -314,14 +322,23 @@ networkInfoSpec = describe "getNetworkInformation" $ do
         st <- StartTime <$> getCurrentTime
         let ti = forkInterpreter st
         now <- currentRelativeTime ti
-        Right info <-
-            runHandler
-                $ getNetworkInformation
-                    (NTestnet 1)
-                    (mockNetworkLayer (SlotNo 0) ti now)
-                    Node
-        walletCapabilities info
-            `shouldBe` Just (capabilitiesWith (undecidedIn ApiConway) False)
+        let capabilitiesIn format = do
+                Right info <-
+                    runHandler
+                        $ getNetworkInformationInFormat
+                            format
+                            (NTestnet 1)
+                            (mockNetworkLayer (SlotNo 0) ti now)
+                            Node
+                pure $ walletCapabilities info
+        capabilitiesIn W.TxWriteConwayOnDijkstra
+            >>= ( `shouldBe`
+                    Just (capabilitiesWith (undecidedIn ApiConway) False)
+                )
+        capabilitiesIn W.TxWriteInNodeEra
+            >>= ( `shouldBe`
+                    Just (capabilitiesWith (buildsIn ApiDijkstra) False)
+                )
   where
     assertWith :: String -> Bool -> PropertyM IO ()
     assertWith lbl condition = do
@@ -399,33 +416,55 @@ walletCapabilitiesSpec = describe "toApiWalletCapabilities" $ do
         dearerDijkstraPP =
             dijkstraPP & set ppRefScriptCostMultiplierL (positive 1.3)
 
-    it "reports Conway as built in Conway before Dijkstra, Dijkstra undecided"
+        inConwayFormat = toApiWalletCapabilities W.TxWriteConwayOnDijkstra
+        inDijkstraFormat = toApiWalletCapabilities W.TxWriteInNodeEra
+
+    it
+        "reports Dijkstra as undecided before Dijkstra, in the Conway format"
         $ do
             forM_ [inShelley, inMary, inBabbage] $ \nodePP ->
-                toApiWalletCapabilities nodePP
+                inConwayFormat nodePP
                     `shouldBe` capabilitiesWith (undecidedIn ApiConway) False
-            toApiWalletCapabilities inConway
+            inConwayFormat inConway
                 `shouldBe` capabilitiesWith (undecidedIn ApiConway) True
 
     it "reports Dijkstra as built in Conway on a Dijkstra node"
-        $ toApiWalletCapabilities (inDijkstra dijkstraPP)
-            `shouldBe` capabilitiesWith (buildsIn ApiConway) False
+        $ inConwayFormat (inDijkstra dijkstraPP)
+        `shouldBe` capabilitiesWith (buildsIn ApiConway) False
 
-    it "reports Dijkstra as not built when its reference script tiers are dearer"
-        $ toApiWalletCapabilities (inDijkstra dearerDijkstraPP)
-            `shouldBe` capabilitiesWith noBuild False
+    it "reports Dijkstra as not built when its reference tiers are dearer"
+        $ inConwayFormat (inDijkstra dearerDijkstraPP)
+        `shouldBe` capabilitiesWith noBuild False
+
+    it "reports Dijkstra as built in Dijkstra in the Dijkstra format" $ do
+        forM_ [inShelley, inMary, inBabbage] $ \nodePP ->
+            inDijkstraFormat nodePP
+                `shouldBe` capabilitiesWith (buildsIn ApiDijkstra) False
+        inDijkstraFormat inConway
+            `shouldBe` capabilitiesWith (buildsIn ApiDijkstra) True
+        forM_ [dijkstraPP, dearerDijkstraPP] $ \pp ->
+            inDijkstraFormat (inDijkstra pp)
+                `shouldBe` capabilitiesWith (buildsIn ApiDijkstra) False
 
     it "leaves the answer out only for an era whose parameters decide it"
         $ do
-            filter W.buildInEraDependsOnPParams Read.knownEras
+            let undecided format =
+                    filter
+                        (W.buildInEraDependsOnPParams format)
+                        Read.knownEras
+                builds format =
+                    map
+                        (isRight . W.pparamsForTxWriteInNodeEra format)
+                        [inDijkstra dijkstraPP, inDijkstra dearerDijkstraPP]
+            undecided W.TxWriteConwayOnDijkstra
                 `shouldBe` [Read.EraValue Read.Dijkstra]
-            map
-                (isRight . W.pparamsForTxWriteInNodeEra)
-                [inDijkstra dijkstraPP, inDijkstra dearerDijkstraPP]
-                `shouldBe` [True, False]
+            builds W.TxWriteConwayOnDijkstra `shouldBe` [True, False]
+            undecided W.TxWriteInNodeEra `shouldBe` []
+            builds W.TxWriteInNodeEra `shouldBe` [True, True]
 
-    it "reports that the wallet applies the DRep rule where its pre-check does"
-        $ do
+    it "reports that the wallet applies the DRep rule where it checks it"
+        $ forM_ [minBound .. maxBound]
+        $ \format -> do
             let nodes =
                     [ inMary
                     , inConwayAt (natVersion @9)
@@ -434,23 +473,45 @@ walletCapabilitiesSpec = describe "toApiWalletCapabilities" $ do
                     , inDijkstra $ atVersion (natVersion @12) dijkstraPP
                     ]
                 reported =
-                    walletAppliesDrepRule . features . toApiWalletCapabilities
+                    walletAppliesDrepRule
+                        . features
+                        . toApiWalletCapabilities format
                 checks nodePP =
                     either
                         (const False)
                         (W.withdrawalChecksVote (Read.getEra nodePP) . buildVersion)
-                        (W.pparamsForTxWriteInNodeEra nodePP)
+                        (W.pparamsForTxWriteInNodeEra format nodePP)
             map reported nodes `shouldBe` [False, False, True, True, False]
             map reported nodes `shouldBe` map checks nodes
 
     it "reports for the node's era what the build path decides there"
-        $ forM_ [inShelley, inMary, inBabbage, inConway, inDijkstra dijkstraPP]
-        $ \nodePP ->
-            W.buildEraInNodeEra (Read.getEra nodePP)
-                `shouldBe` either
-                    (const Nothing)
-                    (Just . W.buildEraOf)
-                    (W.pparamsForTxWriteInNodeEra nodePP)
+        $ forM_ [minBound .. maxBound]
+        $ \format -> do
+            let built nodePP =
+                    either
+                        (const Nothing)
+                        (Just . W.buildEraOf)
+                        (W.pparamsForTxWriteInNodeEra format nodePP)
+                reported entry =
+                    entry . eras . toApiWalletCapabilities format
+                expected = maybe noBuild (buildsIn . fromReadEra) . built
+            reported mary inMary `shouldBe` expected inMary
+            reported conway inConway `shouldBe` expected inConway
+            forM_ [dijkstraPP, dearerDijkstraPP] $ \pp ->
+                reported dijkstra (inDijkstra pp)
+                    `shouldBe` expected (inDijkstra pp)
+            -- Where the wallet builds, it builds in the era it reads the
+            -- transaction back in, which is the era 'W.buildEraInNodeEra'
+            -- gives without the parameters.
+            forM_ [inConway, inDijkstra dijkstraPP] $ \nodePP -> do
+                let writeEra = W.txWriteEra format (Read.getEra nodePP)
+                built nodePP `shouldBe` Just writeEra
+                W.buildEraInNodeEra format (Read.getEra nodePP)
+                    `shouldBe` Just writeEra
+            forM_ [inShelley, inMary, inBabbage] $ \nodePP -> do
+                built nodePP `shouldBe` Nothing
+                W.buildEraInNodeEra format (Read.getEra nodePP)
+                    `shouldBe` Nothing
 
 -- | The protocol version of the parameters the wallet builds with.
 buildVersion :: Write.PParamsInAnyRecentEra -> ProtVer

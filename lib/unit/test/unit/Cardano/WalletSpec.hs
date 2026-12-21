@@ -74,6 +74,9 @@ import Cardano.Ledger.Metadata
 import Cardano.Mnemonic
     ( SomeMnemonic (..)
     )
+import Cardano.Pool.Types
+    ( PoolId (..)
+    )
 import Cardano.Wallet
     ( ErrConstructTx (..)
     , ErrUpdatePassphrase (..)
@@ -219,6 +222,8 @@ import Cardano.Wallet.Primitive.Types
     , SlotNo (..)
     , SlottingParameters (..)
     , SortOrder (..)
+    , WalletDelegation (WalletDelegation)
+    , WalletDelegationStatus (Delegating)
     , WalletId (..)
     , WalletMetadata (..)
     , WalletName (..)
@@ -308,7 +313,9 @@ import Cardano.Wallet.Tracing.Trace
     ( traceInTVarIO
     )
 import Cardano.Wallet.Transaction
-    ( TransactionLayer (..)
+    ( DelegationAction (Join, JoinRegisteringKey)
+    , ErrCannotJoin (..)
+    , TransactionLayer (..)
     , VotingAction (..)
     , Withdrawal (..)
     , emptyTokenMapWithScripts
@@ -556,6 +563,7 @@ import qualified Cardano.Wallet.Address.Derivation.Icarus as Icarus
 import qualified Cardano.Wallet.Balance.Migration as Migration
 import qualified Cardano.Wallet.DB.Sqlite.Types as DB
 import qualified Cardano.Wallet.DB.Store.Checkpoints.Store as Sqlite
+import qualified Cardano.Wallet.Delegation as WD
 import qualified Cardano.Wallet.IO.Delegation as IODeleg
 import qualified Cardano.Wallet.Primitive.Types.TokenBundle as TokenBundle
 import qualified Cardano.Wallet.Primitive.Types.TokenMap as TokenMap
@@ -686,10 +694,14 @@ spec = describe "Cardano.WalletSpec" $ do
             drep =
                 FromDRepID (DRepFromKeyHash (DRepKeyHash (BS.replicate 28 3)))
             refused = Left ErrConstructTxWithdrawalWithoutVoting
-            afterBootstrap = assertIsVotingWith conwayNode (ledgerPParams False)
-            inBootstrap = assertIsVotingWith conwayNode (ledgerPParams True)
-            conwayAtVersion12 = assertIsVotingWith conwayNode version12PParams
-            onDijkstraNode = assertIsVotingWith dijkstraNode version12PParams
+            afterBootstrap =
+                assertIsVotingWith conwayNode (inConway (ledgerPParams False))
+            inBootstrap =
+                assertIsVotingWith conwayNode (inConway (ledgerPParams True))
+            conwayAtVersion12 =
+                assertIsVotingWith conwayNode (inConway version12PParams)
+            onDijkstraNode =
+                assertIsVotingWith dijkstraNode (inConway version12PParams)
 
         it "refuses a retired DRep: the history holds a vote, the ledger none"
             $ afterBootstrap keyAccount (Just VoteNotDelegated) (Just drep)
@@ -717,7 +729,8 @@ spec = describe "Cardano.WalletSpec" $ do
             $ inBootstrap keyAccount (Just VoteNotDelegated) Nothing
                 >>= (`shouldBe` Right ())
 
-        it "on a Conway node at protocol version 12, refuses an account without a vote"
+        it
+            "on a Conway node at protocol version 12, refuses an account without a vote"
             $ do
                 conwayAtVersion12 keyAccount (Just VoteNotDelegated) Nothing
                     >>= (`shouldBe` refused)
@@ -757,7 +770,8 @@ spec = describe "Cardano.WalletSpec" $ do
                 [W.withdrawalChecksVote era (ProtVer v 0) | v <- versions]
 
         it "checks on a Conway node past the bootstrap phase, 12 included"
-            $ checksAt conwayNode `shouldBe` [False, True, True, True]
+            $ checksAt conwayNode
+            `shouldBe` [False, True, True, True]
 
         it "checks on a node in no other era"
             $ forM_ (filter (/= conwayNode) Read.knownEras)
@@ -775,23 +789,153 @@ spec = describe "Cardano.WalletSpec" $ do
         it "adds no vote on a Dijkstra node"
             $ votingFor dijkstraNode >>= (`shouldBe` Nothing)
 
-    describe "readNodeTipStateForTxWriteWithEra" $ do
-        it "reads the node's era, not the era it builds in"
-            $ do
-                let dijkstraPP = mockPParams @Write.Dijkstra
-                    nl =
-                        (mockNetworkLayer :: NetworkLayer IO Read.ConsensusBlock)
-                            { currentPParams =
-                                pure
-                                    $ Read.EraValue
-                                    $ Read.PParams @Read.Dijkstra dijkstraPP
-                            }
-                (nodeEra, pp, _) <- W.readNodeTipStateForTxWriteWithEra nl
-                nodeEra `shouldBe` dijkstraNode
-                case pp of
-                    Write.PParamsInAnyRecentEra Write.RecentEraConway conwayPP ->
-                        conwayPP `shouldBe` downgradePParams () dijkstraPP
-                    _ -> expectationFailure "expected Conway parameters"
+    -- 'W.readNodeTipStateForTxWriteWithEra' reads the format from the process
+    -- environment, which the write format spec changes while this one runs, so
+    -- these specs name the format.
+    describe "readNodeTipStateForTxWriteInFormat" $ do
+        let dijkstraPP = mockPParams @Write.Dijkstra
+            readOnDijkstraNode format =
+                W.readNodeTipStateForTxWriteInFormat format
+                    $ nodeWithPParams
+                    $ Read.EraValue
+                    $ Read.PParams @Read.Dijkstra dijkstraPP
+
+        it "reads the node's era, not the era it builds in" $ do
+            (nodeEra, pp, _) <- readOnDijkstraNode W.TxWriteConwayOnDijkstra
+            nodeEra `shouldBe` dijkstraNode
+            case pp of
+                Write.PParamsInAnyRecentEra Write.RecentEraConway conwayPP ->
+                    conwayPP `shouldBe` downgradePParams () dijkstraPP
+                _ -> expectationFailure "expected Conway parameters"
+
+        it "reads the node's own parameters in the Dijkstra format" $ do
+            (nodeEra, pp, _) <- readOnDijkstraNode W.TxWriteInNodeEra
+            nodeEra `shouldBe` dijkstraNode
+            case pp of
+                Write.PParamsInAnyRecentEra Write.RecentEraDijkstra builtPP ->
+                    builtPP `shouldBe` dijkstraPP
+                _ -> expectationFailure "expected Dijkstra parameters"
+
+    describe "the DRep rule, by write format and node" $ do
+        let poolA = PoolId (BS.replicate 32 1)
+            delegatingToA = WalletDelegation (Delegating poolA) []
+            account = FromKeyHash (BS.replicate 28 1)
+            already = Left (ErrAlreadyDelegating poolA)
+            alreadyVoting = Left (ErrAlreadyDelegatingVoting poolA)
+
+            registering = Just (VoteRegisteringKey Abstain)
+            abstaining = Just (Vote Abstain)
+
+            -- Whether the stake key is registered and the vote request, then
+            -- the vote a join adds and the verdict on a join of the pool the
+            -- wallet delegates to: on a node whose ledger refuses a
+            -- withdrawal without a vote delegation, and on one whose does not.
+            joins =
+                [
+                    ( (False, WD.NotVotedYet)
+                    , (registering, Right ())
+                    , (Nothing, already)
+                    )
+                ,
+                    ( (False, WD.NotVotedThisTime)
+                    , (registering, already)
+                    , (Nothing, already)
+                    )
+                ,
+                    ( (False, WD.VotedSameAsBefore)
+                    , (registering, alreadyVoting)
+                    , (Nothing, alreadyVoting)
+                    )
+                ,
+                    ( (False, WD.VotedDifferently)
+                    , (registering, Right ())
+                    , (Nothing, Right ())
+                    )
+                ,
+                    ( (True, WD.NotVotedYet)
+                    , (abstaining, Right ())
+                    , (Nothing, already)
+                    )
+                ,
+                    ( (True, WD.NotVotedThisTime)
+                    , (Nothing, already)
+                    , (Nothing, already)
+                    )
+                ,
+                    ( (True, WD.VotedSameAsBefore)
+                    , (abstaining, alreadyVoting)
+                    , (Nothing, alreadyVoting)
+                    )
+                ,
+                    ( (True, WD.VotedDifferently)
+                    , (abstaining, Right ())
+                    , (Nothing, Right ())
+                    )
+                ]
+
+            certificate registered
+                | registered = Join poolA
+                | otherwise = JoinRegisteringKey poolA
+
+        forM_ dRepRuleNodes $ \(node, nodePP, refusesWithdrawal) ->
+            forM_ [minBound .. maxBound] $ \format -> do
+                let row = show format <> ", " <> node <> ": "
+                    readNode =
+                        W.readNodeTipStateForTxWriteInFormat format
+                            $ nodeWithPParams nodePP
+
+                it (row <> "a withdrawal without a vote delegation") $ do
+                    (nodeEra, built, _) <- readNode
+                    W.buildEraOf built
+                        `shouldBe` W.txWriteEra format (Read.getEra nodePP)
+                    W.withdrawalChecksVoteOnNode format nodePP
+                        `shouldBe` refusesWithdrawal
+                    result <-
+                        assertIsVotingWith
+                            nodeEra
+                            built
+                            account
+                            (Just VoteNotDelegated)
+                            Nothing
+                    result
+                        `shouldBe` if refusesWithdrawal
+                            then Left ErrConstructTxWithdrawalWithoutVoting
+                            else Right ()
+
+                forM_ joins $ \((registered, request), withRule, withoutRule) ->
+                    it
+                        ( row
+                            <> "a join, registered "
+                            <> show registered
+                            <> ", "
+                            <> show request
+                        )
+                        $ do
+                            (nodeEra, _, _) <- readNode
+                            let (vote, rejoin)
+                                    | refusesWithdrawal = withRule
+                                    | otherwise = withoutRule
+                            WD.abstainOnJoin nodeEra registered request
+                                `shouldBe` vote
+                            WD.guardJoin
+                                nodeEra
+                                (Set.singleton poolA)
+                                delegatingToA
+                                poolA
+                                Nothing
+                                request
+                                `shouldBe` rejoin
+                            WD.joinStakePoolActions
+                                nodeEra
+                                registered
+                                delegatingToA
+                                (Set.singleton poolA)
+                                poolA
+                                Nothing
+                                request
+                                `shouldBe` ( (certificate registered, vote)
+                                                <$ rejoin
+                                           )
 
     describe "quitWithdrawal" $ do
         let account = FromKeyHash (BS.replicate 28 1)
@@ -851,21 +995,54 @@ spec = describe "Cardano.WalletSpec" $ do
         it "does not query the registration in the bootstrap phase"
             $ IODeleg.assertDRepRegistered unqueried (ledgerPParams True) drep
 
-    describe "pparamsForTxWrite" $ do
+    describe "pparamsForTxWrite in the node's era" $ do
         let dijkstraPP = mockPParams @Write.Dijkstra
             nodeConwayPP = ledgerPParams False
-            refused = Left (W.ErrEraNotYetSupported "Dijkstra")
+            inNodeEra = W.pparamsForTxWrite W.TxWriteInNodeEra
+            builtIn
+                :: Either W.ErrWriteTxEra Write.PParamsInAnyRecentEra
+                -> Either W.ErrWriteTxEra Write.AnyRecentEra
+            builtIn = fmap $ \case
+                Write.PParamsInAnyRecentEra era _ -> Write.AnyRecentEra era
+
+        it "builds in Dijkstra with the node's Dijkstra parameters"
+            $ case inNodeEra (inDijkstra dijkstraPP) of
+                Right (Write.PParamsInAnyRecentEra Write.RecentEraDijkstra pp) ->
+                    pp `shouldBe` dijkstraPP
+                _ -> expectationFailure "expected Dijkstra parameters"
+
+        it "builds in Dijkstra also when its tiers are dearer than Conway's"
+            $ builtIn
+                ( inNodeEra
+                    $ inDijkstra
+                    $ dijkstraPP
+                    & set ppRefScriptCostStrideL (knownNonZeroBounded @25_599)
+                )
+            `shouldBe` Right (Write.AnyRecentEra Write.RecentEraDijkstra)
+
+        it "builds in Conway with the node's Conway parameters"
+            $ case inNodeEra
+                (Write.PParamsInAnyRecentEra Write.RecentEraConway nodeConwayPP) of
+                Right (Write.PParamsInAnyRecentEra Write.RecentEraConway pp) ->
+                    pp `shouldBe` nodeConwayPP
+                _ -> expectationFailure "expected Conway parameters"
+
+    describe "pparamsForTxWrite in Conway on a Dijkstra node" $ do
+        let dijkstraPP = mockPParams @Write.Dijkstra
+            nodeConwayPP = ledgerPParams False
+            refused =
+                Left (W.ErrEraNotYetSupported W.TxWriteConwayOnDijkstra "Dijkstra")
             multiplier r = set ppRefScriptCostMultiplierL (positive r)
             positive = fromMaybe (error "not a positive interval") . boundRational
 
         it "builds in Conway with the node's Dijkstra parameters downgraded"
             $ conwayPParamsForTxWrite (inDijkstra dijkstraPP)
-                `shouldBe` Right (Just (downgradePParams () dijkstraPP))
+            `shouldBe` Right (Just (downgradePParams () dijkstraPP))
 
         it "builds with the node's Conway parameters as they are"
             $ conwayPParamsForTxWrite
                 (Write.PParamsInAnyRecentEra Write.RecentEraConway nodeConwayPP)
-                `shouldBe` Right (Just nodeConwayPP)
+            `shouldBe` Right (Just nodeConwayPP)
 
         it "charges a Conway transaction the minimum fee Dijkstra charges"
             $ case conwayPParamsForTxWrite (inDijkstra dijkstraPP) of
@@ -895,40 +1072,53 @@ spec = describe "Cardano.WalletSpec" $ do
                                             )
                 _ -> expectationFailure "expected Conway parameters"
 
-        it "builds with the protocol version of the node's Dijkstra parameters"
+        it
+            "builds with the protocol version of the node's Dijkstra parameters"
             $ fmap
                 (fmap (view ppProtocolVersionL))
                 ( conwayPParamsForTxWrite
                     $ inDijkstra
                     $ set ppProtocolVersionL dijkstraProtVer dijkstraPP
                 )
-                `shouldBe` Right (Just dijkstraProtVer)
+            `shouldBe` Right (Just dijkstraProtVer)
 
         it "refuses a Dijkstra reference script multiplier above Conway's"
             $ conwayPParamsForTxWrite (inDijkstra (dijkstraPP & multiplier 1.3))
-                `shouldBe` refused
+            `shouldBe` refused
 
         it "refuses a Dijkstra reference script stride below Conway's"
             $ conwayPParamsForTxWrite
                 ( inDijkstra
                     $ dijkstraPP
-                        & set ppRefScriptCostStrideL (knownNonZeroBounded @25_599)
+                    & set ppRefScriptCostStrideL (knownNonZeroBounded @25_599)
                 )
-                `shouldBe` refused
+            `shouldBe` refused
 
     describe "txWriteEra" $ do
-        it "reads a sealed transaction back no later than Conway"
-            $ map W.txWriteEra Read.knownEras
-                `shouldBe` map
-                    ( \case
-                        Read.EraValue Read.Dijkstra -> Read.EraValue Read.Conway
-                        era -> era
-                    )
-                    Read.knownEras
+        it "reads a sealed transaction back in the node's era"
+            $ map (W.txWriteEra W.TxWriteInNodeEra) Read.knownEras
+            `shouldBe` Read.knownEras
+
+        it "reads a sealed transaction back no later than Conway, in Conway"
+            $ map (W.txWriteEra W.TxWriteConwayOnDijkstra) Read.knownEras
+            `shouldBe` map
+                ( \case
+                    Read.EraValue Read.Dijkstra -> Read.EraValue Read.Conway
+                    era -> era
+                )
+                Read.knownEras
 
         it "leaves every era up to Conway as it is"
             $ forM_ (takeWhile (/= Read.EraValue Read.Dijkstra) Read.knownEras)
-            $ \era -> W.txWriteEra era `shouldBe` era
+            $ \era -> W.txWriteEra W.TxWriteConwayOnDijkstra era `shouldBe` era
+
+    describe "parseTxWriteFormat" $ do
+        it "reads dijkstra and conway, and nothing else" $ do
+            W.parseTxWriteFormat "dijkstra" `shouldBe` Just W.TxWriteInNodeEra
+            W.parseTxWriteFormat "conway"
+                `shouldBe` Just W.TxWriteConwayOnDijkstra
+            W.parseTxWriteFormat "Dijkstra" `shouldBe` Nothing
+            W.parseTxWriteFormat "" `shouldBe` Nothing
 
     describe "Migration" $ do
         describe "migrationPlanToSelectionWithdrawals" $ do
@@ -1341,20 +1531,52 @@ dijkstraNode = Read.EraValue Read.Dijkstra
 dijkstraProtVer :: ProtVer
 dijkstraProtVer = ProtVer (natVersion @12) 0
 
--- | The Conway parameters that 'W.pparamsForTxWrite' builds with, 'Nothing'
--- when it builds in another era, or its refusal.
+-- | The Conway parameters that 'W.pparamsForTxWrite' builds with when it
+-- writes Conway transactions on a Dijkstra node, 'Nothing' when it builds in
+-- another era, or its refusal.
 conwayPParamsForTxWrite
     :: Write.PParamsInAnyRecentEra
     -> Either W.ErrWriteTxEra (Maybe (Write.PParams Write.Conway))
 conwayPParamsForTxWrite pp =
-    W.pparamsForTxWrite pp <&> \case
+    W.pparamsForTxWrite W.TxWriteConwayOnDijkstra pp <&> \case
         Write.PParamsInAnyRecentEra Write.RecentEraConway conwayPP ->
             Just conwayPP
         Write.PParamsInAnyRecentEra Write.RecentEraDijkstra _ ->
             Nothing
 
-inDijkstra :: Write.PParams Write.Dijkstra -> Write.PParamsInAnyRecentEra
+inDijkstra
+    :: Write.PParams Write.Dijkstra -> Write.PParamsInAnyRecentEra
 inDijkstra = Write.PParamsInAnyRecentEra Write.RecentEraDijkstra
+
+inConway :: Write.PParams Write.Conway -> Write.PParamsInAnyRecentEra
+inConway = Write.PParamsInAnyRecentEra Write.RecentEraConway
+
+-- | A network layer whose node has the given protocol parameters.
+nodeWithPParams
+    :: Read.EraValue Read.PParams -> NetworkLayer IO Read.ConsensusBlock
+nodeWithPParams nodePP =
+    (mockNetworkLayer :: NetworkLayer IO Read.ConsensusBlock)
+        { currentPParams = pure nodePP
+        }
+
+-- | Nodes on either side of the DRep rule, each with whether its ledger
+-- refuses a withdrawal from a key-hash account that delegates no vote. The era
+-- the node is in decides, not its protocol version: the Conway node at
+-- protocol version 12 has the rule and the Dijkstra node at the same version
+-- does not.
+dRepRuleNodes :: [(String, Read.EraValue Read.PParams, Bool)]
+dRepRuleNodes =
+    [ ("Conway node at version 10", conwayWith (ledgerPParams False), True)
+    , ("Conway node at version 12", conwayWith version12PParams, True)
+    , ("Dijkstra node at version 12", dijkstraAtVersion12, False)
+    ]
+  where
+    conwayWith = Read.EraValue . Read.PParams @Read.Conway
+    dijkstraAtVersion12 =
+        Read.EraValue
+            $ Read.PParams @Read.Dijkstra
+            $ set ppProtocolVersionL dijkstraProtVer
+            $ mockPParams @Write.Dijkstra
 
 -- | Reference script sizes on both sides of the first tier boundaries, up to
 -- Conway's limit per transaction.
@@ -1392,7 +1614,7 @@ asReadByDijkstra = Write.deserializeTx . Write.serializeTx
 assertIsVotingWith
     :: Read.EraValue Read.Era
     -- ^ The era the node is in.
-    -> Write.PParams Write.Conway
+    -> Write.PParamsInAnyRecentEra
     -- ^ The parameters the wallet builds with.
     -> RewardAccount
     -> Maybe VoteDelegation
@@ -1400,27 +1622,36 @@ assertIsVotingWith
     -> Maybe DRep
     -- ^ The vote in the wallet's history, if any.
     -> IO (Either ErrConstructTx ())
-assertIsVotingWith nodeEra pp account ledgerVote history = do
-    WalletLayerFixture db@DBLayer{..} _ _ <-
-        setupFixture dummyStateF testWallet
-    forM_ history $ \drep ->
-        atomically
-            $ W.putDelegationCertificate
-                walletState
-                (CertVoteAndDelegate account Nothing (Just drep))
-                (SlotNo 1)
-    let nl =
-            (mockNetworkLayer :: NetworkLayer IO Read.ConsensusBlock)
-                { getCachedVoteDelegation = const (pure ledgerVote)
-                }
-    runExceptT
-        $ W.assertIsVoting
-            nl
-            db
-            nodeEra
-            Write.RecentEraConway
-            pp
-            (WithdrawalSelf account (DerivationIndex 0 :| []) (Coin 1_000_000))
+assertIsVotingWith
+    nodeEra
+    (Write.PParamsInAnyRecentEra era pp)
+    account
+    ledgerVote
+    history = do
+        WalletLayerFixture db@DBLayer{..} _ _ <-
+            setupFixture dummyStateF testWallet
+        forM_ history $ \drep ->
+            atomically
+                $ W.putDelegationCertificate
+                    walletState
+                    (CertVoteAndDelegate account Nothing (Just drep))
+                    (SlotNo 1)
+        let nl =
+                (mockNetworkLayer :: NetworkLayer IO Read.ConsensusBlock)
+                    { getCachedVoteDelegation = const (pure ledgerVote)
+                    }
+        runExceptT
+            $ W.assertIsVoting
+                nl
+                db
+                nodeEra
+                era
+                pp
+                ( WithdrawalSelf
+                    account
+                    (DerivationIndex 0 :| [])
+                    (Coin 1_000_000)
+                )
 
 testWallet :: (WalletId, WalletName, DummyState)
 testWallet =
@@ -1582,7 +1813,8 @@ rewardBalanceFollowsLedger db worker = do
   where
     -- Call back with the tip and again after each change of it, as the node
     -- network layer's 'watchNodeTip' does.
-    onEachTip :: STM.STM Read.ChainTip -> (Read.ChainTip -> IO ()) -> IO ()
+    onEachTip
+        :: STM.STM Read.ChainTip -> (Read.ChainTip -> IO ()) -> IO ()
     onEachTip readTip callback = go Nothing
       where
         go seen = do
@@ -1651,7 +1883,8 @@ testShelleyWallet =
 
 -- | A database holding a shared wallet whose delegation template gives it a
 -- reward account.
-setupSharedRewardDB :: IO (DBLayer IO (SharedState 'Mainnet SharedKey))
+setupSharedRewardDB
+    :: IO (DBLayer IO (SharedState 'Mainnet SharedKey))
 setupSharedRewardDB = do
     let initialState =
             InitialState sharedState block0 RestorationPointAtGenesis

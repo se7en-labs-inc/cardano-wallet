@@ -94,7 +94,9 @@ import Cardano.Wallet
     , ErrWritePolicyPublicKey (..)
     , ErrWriteTxEra (..)
     , ErrWrongPassphrase (..)
+    , TxWriteFormat (..)
     , WalletException (..)
+    , txWriteFormatVariable
     )
 import Cardano.Wallet.Address.Derivation
     ( DerivationType (Hardened, Soft)
@@ -629,7 +631,7 @@ instance IsServerError ErrGetPolicyId where
 
 instance IsServerError ErrWriteTxEra where
     toServerError = \case
-        ErrNodeNotYetInRecentEra eraName ->
+        ErrNodeNotYetInRecentEra format eraName ->
             apiError err403 (NodeNotYetInRecentEra info)
                 $ T.unwords
                     [ "This operation requires the node to be synchronised to a"
@@ -642,7 +644,7 @@ instance IsServerError ErrWriteTxEra where
             info =
                 ApiErrorNodeNotYetInRecentEra
                     { nodeEra = eraNameToApiEra eraName
-                    , supportedRecentEras = ApiEra.allRecentEras
+                    , supportedRecentEras = ApiEra.recentErasFor format
                     }
             eraNameToApiEra :: String -> ApiEra.ApiEra
             eraNameToApiEra "Byron" = ApiEra.ApiByron
@@ -654,19 +656,33 @@ instance IsServerError ErrWriteTxEra where
             eraNameToApiEra x =
                 error
                     $ "eraNameToApiEra: unknown era " <> x
-        ErrEraNotYetSupported eraName ->
-            apiError err403 (NodeNotYetInRecentEra info)
-                $ T.unwords
-                    [ "The node is in the"
-                    , T.pack eraName
-                    , "era, which is not yet supported by this"
-                    , "wallet version. Please upgrade the wallet."
-                    ]
+        ErrEraNotYetSupported format eraName ->
+            apiError err403 (NodeNotYetInRecentEra info) $ case format of
+                TxWriteConwayOnDijkstra ->
+                    T.unwords
+                        [ "The node is in the"
+                        , T.pack eraName
+                        , "era, and this wallet writes Conway transactions"
+                        , "unless"
+                        , T.pack txWriteFormatVariable
+                        , "is dijkstra. A Conway transaction would pay less"
+                        , "than the node's reference script fees, so none is"
+                        , "built. Set"
+                        , T.pack txWriteFormatVariable
+                        , "to dijkstra to write Dijkstra transactions."
+                        ]
+                TxWriteInNodeEra ->
+                    T.unwords
+                        [ "The node is in the"
+                        , T.pack eraName
+                        , "era, which is not yet supported by this"
+                        , "wallet version. Please upgrade the wallet."
+                        ]
           where
             info =
                 ApiErrorNodeNotYetInRecentEra
                     { nodeEra = eraNameToApiEra eraName
-                    , supportedRecentEras = ApiEra.allRecentEras
+                    , supportedRecentEras = ApiEra.recentErasFor format
                     }
             eraNameToApiEra :: String -> ApiEra.ApiEra
             eraNameToApiEra "Dijkstra" = ApiEra.ApiDijkstra
@@ -863,13 +879,17 @@ instance IsServerError ErrPostTx where
                     [ "The submitted transaction was rejected by the Cardano "
                     , "node because its mempool was full."
                     ]
-        e@(ErrPostTxEraUnsupported unsupported) ->
+        e@(ErrPostTxEraUnsupported format unsupported) ->
             flip (apiError err403) (toText e)
                 $ UnsupportedEra
                     ApiErrorUnsupportedEra
                         { unsupportedEra = ApiEra.fromReadEra unsupported
-                        , supportedEras = ApiEra.allRecentEras
+                        , supportedEras = ApiEra.recentErasFor format
                         }
+        e@(ErrPostTxNotInNodeEra _) ->
+            apiError err403 TxNotInNodeEra (toText e)
+        e@ErrPostTxScriptInvalidInDijkstra ->
+            apiError err400 BadRequest (toText e)
 
 instance IsServerError ErrSubmitTransaction where
     toServerError = \case

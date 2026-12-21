@@ -309,6 +309,7 @@ import Cardano.Wallet.Tracing.Trace
     )
 import Cardano.Wallet.Transaction
     ( TransactionLayer (..)
+    , VotingAction (..)
     , Withdrawal (..)
     , emptyTokenMapWithScripts
     , emptyWitnessCount
@@ -685,8 +686,10 @@ spec = describe "Cardano.WalletSpec" $ do
             drep =
                 FromDRepID (DRepFromKeyHash (DRepKeyHash (BS.replicate 28 3)))
             refused = Left ErrConstructTxWithdrawalWithoutVoting
-            afterBootstrap = assertIsVotingWith False
-            inBootstrap = assertIsVotingWith True
+            afterBootstrap = assertIsVotingWith conwayNode (ledgerPParams False)
+            inBootstrap = assertIsVotingWith conwayNode (ledgerPParams True)
+            conwayAtVersion12 = assertIsVotingWith conwayNode version12PParams
+            onDijkstraNode = assertIsVotingWith dijkstraNode version12PParams
 
         it "refuses a retired DRep: the history holds a vote, the ledger none"
             $ afterBootstrap keyAccount (Just VoteNotDelegated) (Just drep)
@@ -714,6 +717,26 @@ spec = describe "Cardano.WalletSpec" $ do
             $ inBootstrap keyAccount (Just VoteNotDelegated) Nothing
                 >>= (`shouldBe` Right ())
 
+        it "on a Conway node at protocol version 12, refuses an account without a vote"
+            $ do
+                conwayAtVersion12 keyAccount (Just VoteNotDelegated) Nothing
+                    >>= (`shouldBe` refused)
+                conwayAtVersion12 keyAccount (Just VoteNotDelegated) (Just drep)
+                    >>= (`shouldBe` refused)
+                conwayAtVersion12 keyAccount Nothing Nothing
+                    >>= (`shouldBe` refused)
+                conwayAtVersion12 keyAccount (Just (VoteDelegatedTo drep)) Nothing
+                    >>= (`shouldBe` Right ())
+
+        it "permits a key-hash account without a vote on a Dijkstra node"
+            $ do
+                onDijkstraNode keyAccount (Just VoteNotDelegated) Nothing
+                    >>= (`shouldBe` Right ())
+                onDijkstraNode keyAccount (Just VoteNotDelegated) (Just drep)
+                    >>= (`shouldBe` Right ())
+                onDijkstraNode keyAccount Nothing Nothing
+                    >>= (`shouldBe` Right ())
+
         it "does not refuse a transaction without a self-withdrawal" $ do
             WalletLayerFixture db _ _ <- setupFixture dummyStateF testWallet
             result <-
@@ -721,10 +744,54 @@ spec = describe "Cardano.WalletSpec" $ do
                     $ W.assertIsVoting
                         mockNetworkLayer
                         db
+                        conwayNode
                         Write.RecentEraConway
                         (ledgerPParams False)
                         NoWithdrawal
             result `shouldBe` Right ()
+
+    describe "withdrawalChecksVote" $ do
+        let versions =
+                [natVersion @9, natVersion @10, natVersion @11, natVersion @12]
+            checksAt era =
+                [W.withdrawalChecksVote era (ProtVer v 0) | v <- versions]
+
+        it "checks on a Conway node past the bootstrap phase, 12 included"
+            $ checksAt conwayNode `shouldBe` [False, True, True, True]
+
+        it "checks on a node in no other era"
+            $ forM_ (filter (/= conwayNode) Read.knownEras)
+            $ \era -> checksAt era `shouldBe` [False, False, False, False]
+
+    describe "handleVotingWhenMissingInConway" $ do
+        let votingFor nodeEra = do
+                WalletLayerFixture db _ _ <- setupFixture dummyStateF testWallet
+                W.handleVotingWhenMissingInConway nodeEra db
+            abstain = Just (VoteRegisteringKey Abstain)
+
+        it "adds Abstain for a wallet without a vote on a Conway node"
+            $ votingFor conwayNode >>= (`shouldBe` abstain)
+
+        it "adds no vote on a Dijkstra node"
+            $ votingFor dijkstraNode >>= (`shouldBe` Nothing)
+
+    describe "readNodeTipStateForTxWriteWithEra" $ do
+        it "reads the node's era, not the era it builds in"
+            $ do
+                let dijkstraPP = mockPParams @Write.Dijkstra
+                    nl =
+                        (mockNetworkLayer :: NetworkLayer IO Read.ConsensusBlock)
+                            { currentPParams =
+                                pure
+                                    $ Read.EraValue
+                                    $ Read.PParams @Read.Dijkstra dijkstraPP
+                            }
+                (nodeEra, pp, _) <- W.readNodeTipStateForTxWriteWithEra nl
+                nodeEra `shouldBe` dijkstraNode
+                case pp of
+                    Write.PParamsInAnyRecentEra Write.RecentEraConway conwayPP ->
+                        conwayPP `shouldBe` downgradePParams () dijkstraPP
+                    _ -> expectationFailure "expected Conway parameters"
 
     describe "quitWithdrawal" $ do
         let account = FromKeyHash (BS.replicate 28 1)
@@ -827,6 +894,15 @@ spec = describe "Cardano.WalletSpec" $ do
                                                     size
                                             )
                 _ -> expectationFailure "expected Conway parameters"
+
+        it "builds with the protocol version of the node's Dijkstra parameters"
+            $ fmap
+                (fmap (view ppProtocolVersionL))
+                ( conwayPParamsForTxWrite
+                    $ inDijkstra
+                    $ set ppProtocolVersionL dijkstraProtVer dijkstraPP
+                )
+                `shouldBe` Right (Just dijkstraProtVer)
 
         it "refuses a Dijkstra reference script multiplier above Conway's"
             $ conwayPParamsForTxWrite (inDijkstra (dijkstraPP & multiplier 1.3))
@@ -1249,6 +1325,22 @@ ledgerPParams bootstrap =
         (ProtVer (if bootstrap then natVersion @9 else natVersion @10) 0)
         dummyLedgerProtocolParameters
 
+-- | Conway parameters at protocol version 12: those of a Conway node whose
+-- genesis sets protocol version 12, as the local cluster's does, and those
+-- the wallet builds with on a Dijkstra node.
+version12PParams :: Write.PParams Write.Conway
+version12PParams =
+    set ppProtocolVersionL dijkstraProtVer dummyLedgerProtocolParameters
+
+conwayNode :: Read.EraValue Read.Era
+conwayNode = Read.EraValue Read.Conway
+
+dijkstraNode :: Read.EraValue Read.Era
+dijkstraNode = Read.EraValue Read.Dijkstra
+
+dijkstraProtVer :: ProtVer
+dijkstraProtVer = ProtVer (natVersion @12) 0
+
 -- | The Conway parameters that 'W.pparamsForTxWrite' builds with, 'Nothing'
 -- when it builds in another era, or its refusal.
 conwayPParamsForTxWrite
@@ -1298,15 +1390,17 @@ asReadByDijkstra = Write.deserializeTx . Write.serializeTx
 -- with a network layer that answers the ledger's vote delegation, and a wallet
 -- whose delegation history holds the given vote.
 assertIsVotingWith
-    :: Bool
-    -- ^ Whether the protocol version is in the bootstrap phase.
+    :: Read.EraValue Read.Era
+    -- ^ The era the node is in.
+    -> Write.PParams Write.Conway
+    -- ^ The parameters the wallet builds with.
     -> RewardAccount
     -> Maybe VoteDelegation
     -- ^ The ledger's vote delegation, or unread.
     -> Maybe DRep
     -- ^ The vote in the wallet's history, if any.
     -> IO (Either ErrConstructTx ())
-assertIsVotingWith bootstrap account ledgerVote history = do
+assertIsVotingWith nodeEra pp account ledgerVote history = do
     WalletLayerFixture db@DBLayer{..} _ _ <-
         setupFixture dummyStateF testWallet
     forM_ history $ \drep ->
@@ -1323,8 +1417,9 @@ assertIsVotingWith bootstrap account ledgerVote history = do
         $ W.assertIsVoting
             nl
             db
+            nodeEra
             Write.RecentEraConway
-            (ledgerPParams bootstrap)
+            pp
             (WithdrawalSelf account (DerivationIndex 0 :| []) (Coin 1_000_000))
 
 testWallet :: (WalletId, WalletName, DummyState)

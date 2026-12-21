@@ -6,6 +6,8 @@
 
 module Cardano.Wallet.Delegation
     ( joinStakePoolDelegationAction
+    , joinStakePoolActions
+    , abstainOnJoin
     , guardJoin
     , guardQuit
     , guardVoting
@@ -27,6 +29,7 @@ import Cardano.Wallet
     , ErrCannotVote (..)
     , ErrStakePoolDelegation (..)
     , PoolRetirementEpochInfo (..)
+    , withdrawalVoteRuleInNodeEra
     )
 import Cardano.Wallet.DB.Store.Delegations.Layer
     ( CurrentEpochSlotting
@@ -55,7 +58,8 @@ import Control.Monad
     , when
     )
 import Data.Bifunctor
-    ( second
+    ( first
+    , second
     )
 import Data.Generics.Internal.VL.Lens
     ( view
@@ -75,6 +79,7 @@ import qualified Cardano.Balance.Tx.Eras as Write
 import qualified Cardano.Wallet.DB.Store.Delegations.Layer as Dlgs
 import qualified Cardano.Wallet.DB.WalletState as WalletState
 import qualified Cardano.Wallet.Primitive.Types as W
+import qualified Cardano.Wallet.Read as Read
 import qualified Cardano.Wallet.Transaction as Tx
 import qualified Data.Set as Set
 
@@ -106,6 +111,8 @@ data VoteRequest
 joinStakePoolDelegationAction
     :: Write.IsRecentEra era
     => Write.RecentEra era
+    -> Read.EraValue Read.Era
+    -- ^ The era the node is in.
     -> WalletState.WalletState s
     -> CurrentEpochSlotting
     -> Set PoolId
@@ -117,41 +124,23 @@ joinStakePoolDelegationAction
         (Tx.DelegationAction, Maybe Tx.VotingAction)
 joinStakePoolDelegationAction
     era
+    nodeEra
     wallet
     currentEpochSlotting
     knownPools
     poolId
     poolStatus
     votingRequest =
-        case guardJoin
-            era
-            knownPools
-            delegation
-            poolId
-            retirementInfo
-            votingRequest of
-            Left e -> Left $ ErrStakePoolJoin e
-            Right () ->
-                Right
-                    ( if stakeKeyIsRegistered
-                        then Tx.Join poolId
-                        else Tx.JoinRegisteringKey poolId
-                    , case era of
-                        Write.RecentEraConway ->
-                            if not stakeKeyIsRegistered
-                                then
-                                    Just $ Tx.VoteRegisteringKey Abstain
-                                else
-                                    if votingRequest /= NotVotedThisTime
-                                        then
-                                            Just $ Tx.Vote Abstain
-                                        else
-                                            Nothing
-                        Write.RecentEraDijkstra ->
-                            error
-                                "joinStakePoolDelegationAction: \
-                                \Dijkstra era not yet supported"
-                    )
+        first ErrStakePoolJoin
+            $ joinStakePoolActions
+                era
+                nodeEra
+                stakeKeyIsRegistered
+                delegation
+                knownPools
+                poolId
+                retirementInfo
+                votingRequest
       where
         stakeKeyIsRegistered =
             Dlgs.isStakeKeyRegistered
@@ -163,6 +152,83 @@ joinStakePoolDelegationAction
             PoolRetirementEpochInfo (currentEpochSlotting ^. #currentEpoch)
                 . view #retirementEpoch
                 <$> W.getPoolRetirementCertificate poolStatus
+
+-- | The delegation certificate and the vote delegation of a join, or why
+-- the join is refused.
+--
+-- 'guardJoin' refuses what the wallet's delegation and the request make
+-- invalid or pointless. A join of the pool that the wallet already delegates
+-- to is refused as well when it comes with no vote delegation: the request
+-- names none ('NotVotedYet' or 'NotVotedThisTime') and 'abstainOnJoin' adds
+-- none in the era the node is in. Such a join would pay a fee for a
+-- certificate that changes nothing. On a Conway node 'abstainOnJoin' adds
+-- Abstain to every join of the same pool that 'guardJoin' allows with a
+-- request that names no vote, so this refuses nothing more there.
+joinStakePoolActions
+    :: Write.IsRecentEra era
+    => Write.RecentEra era
+    -> Read.EraValue Read.Era
+    -- ^ The era the node is in.
+    -> Bool
+    -- ^ Whether the stake key is registered.
+    -> WalletDelegation
+    -> Set PoolId
+    -> PoolId
+    -> Maybe PoolRetirementEpochInfo
+    -> VoteRequest
+    -> Either ErrCannotJoin (Tx.DelegationAction, Maybe Tx.VotingAction)
+joinStakePoolActions
+    era
+    nodeEra
+    stakeKeyIsRegistered
+    delegation
+    knownPools
+    poolId
+    retirementInfo
+    votingRequest = do
+        guardJoin
+            era
+            knownPools
+            delegation
+            poolId
+            retirementInfo
+            votingRequest
+        when (rejoins && requestNamesNoVote && isNothing vote)
+            $ Left (ErrAlreadyDelegating poolId)
+        pure (certificate, vote)
+      where
+        certificate
+            | stakeKeyIsRegistered = Tx.Join poolId
+            | otherwise = Tx.JoinRegisteringKey poolId
+        vote = case era of
+            Write.RecentEraConway ->
+                abstainOnJoin nodeEra stakeKeyIsRegistered votingRequest
+            Write.RecentEraDijkstra ->
+                error
+                    "joinStakePoolDelegationAction: \
+                    \Dijkstra era not yet supported"
+        rejoins =
+            isDelegatingTo (== poolId) (effectiveDelegationStatus delegation)
+        requestNamesNoVote =
+            votingRequest `elem` [NotVotedYet, NotVotedThisTime]
+
+-- | The vote delegation that a join adds for a request that names none,
+-- given the era the node is in: Abstain where the ledger rules of that era
+-- refuse a withdrawal without a vote delegation
+-- ('withdrawalVoteRuleInNodeEra'), so that later withdrawals pass, unless the
+-- wallet already votes; nothing in any other era.
+abstainOnJoin
+    :: Read.EraValue Read.Era
+    -- ^ The era the node is in.
+    -> Bool
+    -- ^ Whether the stake key is registered.
+    -> VoteRequest
+    -> Maybe Tx.VotingAction
+abstainOnJoin nodeEra stakeKeyIsRegistered votingRequest
+    | not (withdrawalVoteRuleInNodeEra nodeEra) = Nothing
+    | not stakeKeyIsRegistered = Just $ Tx.VoteRegisteringKey Abstain
+    | votingRequest /= NotVotedThisTime = Just $ Tx.Vote Abstain
+    | otherwise = Nothing
 
 -- Deleting this split is recorded unsafe in specs/5422-delete-era-split/sweep.md:
 -- the duplicate-vote policy was decided against Conway's certificate space, not

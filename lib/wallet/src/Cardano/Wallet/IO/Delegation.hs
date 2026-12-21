@@ -156,6 +156,7 @@ import qualified Cardano.Balance.Tx.Tx as Write
 import qualified Cardano.Wallet as W
 import qualified Cardano.Wallet.Address.Discovery.Sequential as Seq
 import qualified Cardano.Wallet.Delegation as WD
+import qualified Cardano.Wallet.Read as Read
 import qualified Cardano.Wallet.Transaction as Tx
 
 {-----------------------------------------------------------------------------
@@ -261,8 +262,8 @@ selectCoinsForJoin
     -> PoolLifeCycleStatus
     -> IO W.CoinSelection
 selectCoinsForJoin ctx pools poolId poolStatus = do
-    (Write.PParamsInAnyRecentEra era pp, timeTranslation) <-
-        W.readNodeTipStateForTxWrite netLayer
+    (nodeEra, Write.PParamsInAnyRecentEra era pp, timeTranslation) <-
+        W.readNodeTipStateForTxWriteWithEra netLayer
     currentEpochSlotting <- W.getCurrentEpochSlotting netLayer
     calculateWalletDelegations <-
         db & \DBLayer{atomically, walletState} ->
@@ -282,7 +283,7 @@ selectCoinsForJoin ctx pools poolId poolStatus = do
     let changeAddrGen = W.defaultChangeAddressGen (delegationAddressS @n)
 
     optionalVoteAction <-
-        W.handleVotingWhenMissingInConway era db
+        W.handleVotingWhenMissingInConway nodeEra db
 
     let txCtx =
             defaultTransactionCtx
@@ -327,8 +328,8 @@ selectCoinsForQuit
     => WalletLayer IO s
     -> IO W.CoinSelection
 selectCoinsForQuit ctx = do
-    (Write.PParamsInAnyRecentEra era pp, timeTranslation) <-
-        W.readNodeTipStateForTxWrite netLayer
+    (nodeEra, Write.PParamsInAnyRecentEra era pp, timeTranslation) <-
+        W.readNodeTipStateForTxWriteWithEra netLayer
     currentEpochSlotting <- W.getCurrentEpochSlotting netLayer
 
     withdrawal <-
@@ -339,7 +340,7 @@ selectCoinsForQuit ctx = do
 
     action <-
         quitStakePoolDelegationAction ctx currentEpochSlotting withdrawal
-    assertWithdrawalPermitted netLayer db era pp withdrawal
+    assertWithdrawalPermitted netLayer db nodeEra era pp withdrawal
 
     let changeAddrGen = W.defaultChangeAddressGen (delegationAddressS @n)
 
@@ -403,12 +404,13 @@ joinStakePoolDelegationAction
                 $ W.MsgWallet
                 $ W.MsgIsStakeKeyRegistered stakeKeyIsRegistered
 
-            (Write.PParamsInAnyRecentEra era _, _) <-
-                W.readNodeTipStateForTxWrite netLayer
+            (nodeEra, Write.PParamsInAnyRecentEra era _, _) <-
+                W.readNodeTipStateForTxWriteWithEra netLayer
 
             either (throwIO . ExceptionStakePoolDelegation) pure
                 $ WD.joinStakePoolDelegationAction
                     era
+                    nodeEra
                     wallet
                     currentEpochSlotting
                     knownPools
@@ -526,12 +528,14 @@ quitStakePoolDelegationAction ctx currentEpochSlotting withdrawal = do
 assertWithdrawalPermitted
     :: NetworkLayer IO block
     -> DBLayer IO s
+    -> Read.EraValue Read.Era
+    -- ^ The era the node is in.
     -> Write.RecentEra era
     -> Write.PParams era
     -> Withdrawal
     -> IO ()
-assertWithdrawalPermitted netLayer db era pp withdrawal =
-    runExceptT (W.assertIsVoting netLayer db era pp withdrawal)
+assertWithdrawalPermitted netLayer db nodeEra era pp withdrawal =
+    runExceptT (W.assertIsVoting netLayer db nodeEra era pp withdrawal)
         >>= either (throwIO . ExceptionConstructTx) pure
 
 -- | Send a transaction to the network where we quit staking.
@@ -555,12 +559,12 @@ quitStakePool ctx walletId passphrase = do
 
     currentEpochSlotting <- W.getCurrentEpochSlotting netLayer
     pp <- currentProtocolParameters netLayer
-    (Write.PParamsInAnyRecentEra era ledgerPP, _) <-
-        W.readNodeTipStateForTxWrite netLayer
+    (nodeEra, Write.PParamsInAnyRecentEra era ledgerPP, _) <-
+        W.readNodeTipStateForTxWriteWithEra netLayer
 
     action <-
         quitStakePoolDelegationAction ctx currentEpochSlotting withdrawal
-    assertWithdrawalPermitted netLayer db era ledgerPP withdrawal
+    assertWithdrawalPermitted netLayer db nodeEra era ledgerPP withdrawal
 
     ttl <- W.transactionExpirySlot ti Nothing
     let transactionCtx =

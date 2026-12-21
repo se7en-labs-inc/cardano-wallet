@@ -122,6 +122,8 @@ module Cardano.Wallet
     , setChangeAddressModeShared
     , assertIsVoting
     , withdrawalPermitted
+    , withdrawalVoteRuleInNodeEra
+    , withdrawalChecksVote
     , quitWithdrawal
 
       -- * Shared Wallet
@@ -152,6 +154,7 @@ module Cardano.Wallet
     , dummyChangeAddressGen
     , selectionToUnsignedTx
     , readNodeTipStateForTxWrite
+    , readNodeTipStateForTxWriteWithEra
     , pparamsForTxWrite
     , txWriteEra
     , buildSignSubmitTransaction
@@ -320,6 +323,7 @@ import Cardano.Ledger.Api.Tx.Body
     )
 import Cardano.Ledger.BaseTypes
     ( BoundedRational (unboundRational)
+    , ProtVer
     , unNonZero
     )
 import Cardano.Ledger.Binary
@@ -2526,8 +2530,27 @@ readNodeTipStateForTxWrite
     :: NetworkLayer IO block
     -> IO (Write.PParamsInAnyRecentEra, TimeTranslation)
 readNodeTipStateForTxWrite netLayer = do
+    (_, pp, timeTranslation) <- readNodeTipStateForTxWriteWithEra netLayer
+    pure (pp, timeTranslation)
+
+-- | The era the node is in, with the protocol parameters and the time
+-- translation that 'readNodeTipStateForTxWrite' reads.
+--
+-- The era and the parameters come from one read of the node's protocol
+-- parameters, so they belong to the same ledger state. The era is the one
+-- the node's parameters are in, before 'pparamsForTxWrite' downgrades them to
+-- the era the wallet builds in.
+readNodeTipStateForTxWriteWithEra
+    :: NetworkLayer IO block
+    -> IO
+        ( Read.EraValue Read.Era
+        , Write.PParamsInAnyRecentEra
+        , TimeTranslation
+        )
+readNodeTipStateForTxWriteWithEra netLayer = do
     timeTranslation <- toTimeTranslation (timeInterpreter netLayer)
-    mpp <- Read.applyEraFun pparamsInRecentEra <$> currentPParams netLayer
+    nodePP <- currentPParams netLayer
+    let mpp = Read.applyEraFun pparamsInRecentEra nodePP
     case toRecentEraGADT mpp of
         Left nopp ->
             throwIO
@@ -2536,7 +2559,7 @@ readNodeTipStateForTxWrite netLayer = do
         Right pp ->
             either
                 (throwIO . ExceptionWriteTxEra)
-                (pure . (,timeTranslation))
+                (pure . (Read.getEra nodePP,,timeTranslation))
                 (pparamsForTxWrite pp)
 
 -- | The protocol parameters the wallet builds a transaction with, given the
@@ -3536,15 +3559,17 @@ constructTransaction
        , Write.IsRecentEra era
        )
     => NetworkLayer IO block
+    -> Read.EraValue Read.Era
+    -- ^ The era the node is in.
     -> Write.RecentEra era
     -> Write.PParams era
     -> DBLayer IO (SeqState n ShelleyKey)
     -> TransactionCtx
     -> PreSelection
     -> ExceptT ErrConstructTx IO (Write.Tx era)
-constructTransaction nl era pp db txCtx preSel = do
+constructTransaction nl nodeEra era pp db txCtx preSel = do
     (_, mRewardXPub, _) <- lift $ readRewardAccount db
-    assertIsVoting nl db era pp (txCtx ^. #txWithdrawal)
+    assertIsVoting nl db nodeEra era pp (txCtx ^. #txWithdrawal)
     mkUnsignedTransaction
         netId
         (Left $ fromJust mRewardXPub)
@@ -3560,20 +3585,22 @@ constructUnbalancedSharedTransaction
        , Write.IsRecentEra era
        )
     => NetworkLayer IO block
+    -> Read.EraValue Read.Era
+    -- ^ The era the node is in.
     -> Write.RecentEra era
     -> Write.PParams era
     -> DBLayer IO (SharedState n SharedKey)
     -> TransactionCtx
     -> PreSelection
     -> ExceptT ErrConstructTx IO (Write.Tx era)
-constructUnbalancedSharedTransaction nl era pp db txCtx sel =
+constructUnbalancedSharedTransaction nl nodeEra era pp db txCtx sel =
     db & \DBLayer{..} -> do
         cp <- lift $ atomically readCheckpoint
         let s = getState cp
             scriptM =
                 flip (replaceCosignersWithVerKeys CAShelley.Stake) minBound
                     <$> delegationTemplate s
-        assertIsVoting nl db era pp (txCtx ^. #txWithdrawal)
+        assertIsVoting nl db nodeEra era pp (txCtx ^. #txWithdrawal)
         mapExceptT atomically $ do
             withExceptT ErrConstructTxBody
                 $ ExceptT
@@ -3689,10 +3716,11 @@ votingEnabledInEra = \case
 
 -- | Decide whether the ledger accepts a withdrawal from a reward account.
 --
--- From protocol version 10 the ledger refuses a withdrawal from a key-hash
--- reward account that holds no vote delegation, whatever the amount, and it
--- accepts any withdrawal from a script-hash reward account. The decision is,
--- in this order:
+-- From protocol version 10, the ledger rules of Conway refuse a withdrawal
+-- from a key-hash reward account that holds no vote delegation, whatever the
+-- amount, and accept any withdrawal from a script-hash reward account (see
+-- 'withdrawalVoteRuleInNodeEra' for the eras whose rules do). The decision
+-- is, in this order:
 --
 -- 1. permitted in the Conway bootstrap phase;
 -- 2. permitted for a script-hash reward account;
@@ -3715,42 +3743,84 @@ withdrawalPermitted bootstrap rewardAccount ledgerVote history
     | Just v <- ledgerVote = v /= VoteNotDelegated
     | otherwise = isJust history
 
+-- | Whether the ledger rules of the era the node is in refuse a withdrawal
+-- from a key-hash reward account that holds no vote delegation, outside
+-- Conway's bootstrap phase.
+--
+-- A node validates a submitted transaction under the rules of the era its
+-- ledger is in: a transaction written in an earlier era's format is decoded
+-- again in the ledger's era. So the era the node is in decides, whatever
+-- era the wallet writes in and whatever the protocol version. Conway's rules
+-- refuse such a withdrawal; Dijkstra's do not check the vote delegation of a
+-- withdrawing account (CIP-0181); no era before Conway has vote delegations.
+withdrawalVoteRuleInNodeEra :: Read.EraValue Read.Era -> Bool
+withdrawalVoteRuleInNodeEra (Read.EraValue era) = case era of
+    Read.Byron -> False
+    Read.Shelley -> False
+    Read.Allegra -> False
+    Read.Mary -> False
+    Read.Alonzo -> False
+    Read.Babbage -> False
+    Read.Conway -> True
+    Read.Dijkstra -> False
+
+-- | Whether 'assertIsVoting' checks the vote delegation of a key-hash reward
+-- account before a withdrawal from it, given the era the node is in and the
+-- protocol version of the parameters the wallet builds with, which is the
+-- node's (see 'pparamsForTxWrite'): when the node's era has the rule
+-- ('withdrawalVoteRuleInNodeEra') and the version is past Conway's bootstrap
+-- phase.
+withdrawalChecksVote :: Read.EraValue Read.Era -> ProtVer -> Bool
+withdrawalChecksVote nodeEra version =
+    withdrawalVoteRuleInNodeEra nodeEra
+        && not (hardforkConwayBootstrapPhase version)
+
 -- | Refuse a self-withdrawal that the ledger would refuse, before anything is
--- built for it. Acts only in Conway, and only on 'WithdrawalSelf'; see
--- 'withdrawalPermitted' for the decision.
+-- built for it. Acts only on 'WithdrawalSelf' from a key-hash reward account,
+-- when 'withdrawalChecksVote' holds; see 'withdrawalPermitted' for the
+-- decision.
 assertIsVoting
     :: NetworkLayer IO block
     -> DBLayer IO s
+    -> Read.EraValue Read.Era
+    -- ^ The era the node is in.
     -> Write.RecentEra era
     -> Write.PParams era
     -> Withdrawal
     -> ExceptT ErrConstructTx IO ()
-assertIsVoting nl DBLayer{..} era pp = \case
-    WithdrawalSelf rewardAccount _ _ -> case era of
-        Write.RecentEraConway -> do
-            let bootstrap =
-                    hardforkConwayBootstrapPhase (pp ^. ppProtocolVersionL)
-                exempt = bootstrap || isScriptHash rewardAccount
-            permitted <-
-                if exempt
-                    then pure True
-                    else liftIO $ do
-                        ledgerVote <-
-                            getCachedVoteDelegation nl rewardAccount
-                        history <- atomically (getCurrentVoting walletState)
-                        pure
-                            $ withdrawalPermitted
-                                bootstrap
-                                rewardAccount
-                                ledgerVote
-                                history
-            unless permitted $ throwE ErrConstructTxWithdrawalWithoutVoting
-        _ -> pure ()
+assertIsVoting nl DBLayer{..} nodeEra era pp = \case
+    WithdrawalSelf rewardAccount _ _ -> do
+        let version = protocolVersionOf era pp
+            bootstrap = hardforkConwayBootstrapPhase version
+            exempt =
+                not (withdrawalChecksVote nodeEra version)
+                    || isScriptHash rewardAccount
+        permitted <-
+            if exempt
+                then pure True
+                else liftIO $ do
+                    ledgerVote <-
+                        getCachedVoteDelegation nl rewardAccount
+                    history <- atomically (getCurrentVoting walletState)
+                    pure
+                        $ withdrawalPermitted
+                            bootstrap
+                            rewardAccount
+                            ledgerVote
+                            history
+        unless permitted $ throwE ErrConstructTxWithdrawalWithoutVoting
     _ -> pure ()
   where
     isScriptHash = \case
         FromScriptHash _ -> True
         FromKeyHash _ -> False
+
+-- | The protocol version of the parameters the wallet builds with, in either
+-- format it can build in.
+protocolVersionOf :: Write.RecentEra era -> Write.PParams era -> ProtVer
+protocolVersionOf era pp = case era of
+    Write.RecentEraConway -> pp ^. ppProtocolVersionL
+    Write.RecentEraDijkstra -> pp ^. ppProtocolVersionL
 
 getCurrentVoting
     :: Functor stm
@@ -3760,17 +3830,19 @@ getCurrentVoting walletState =
     Dlgs.getVoting . view #delegations
         <$> readDBVar walletState
 
+-- | The vote delegation to add to a join for a wallet that has none, given
+-- the era the node is in: Abstain where the ledger rules of that era refuse a
+-- withdrawal without a vote delegation ('withdrawalVoteRuleInNodeEra'), so
+-- that later withdrawals pass, and nothing in any other era.
 handleVotingWhenMissingInConway
-    :: Write.RecentEra era
+    :: Read.EraValue Read.Era
+    -- ^ The era the node is in.
     -> DBLayer IO s
     -> IO (Maybe VotingAction)
-handleVotingWhenMissingInConway era db = do
-    areWeInConway <- case votingEnabledInEra era of
-        Left _ -> pure False
-        Right _ -> pure True
+handleVotingWhenMissingInConway nodeEra db = do
     voting <- currentVoting db
     stakingKeyRegistered <- isStakeKeyInDb db
-    if (areWeInConway && isNothing voting)
+    if (withdrawalVoteRuleInNodeEra nodeEra && isNothing voting)
         then
             if stakingKeyRegistered
                 then

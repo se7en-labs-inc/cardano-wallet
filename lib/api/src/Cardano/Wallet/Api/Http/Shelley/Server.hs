@@ -2246,8 +2246,8 @@ selectCoins ctx@ApiLayer{..} argGenChange (ApiT walletId) body = do
     withWorkerCtx ctx walletId liftE liftE $ \workerCtx -> do
         let db = workerCtx ^. dbLayer
 
-        (Write.PParamsInAnyRecentEra era pp, timeTranslation) <-
-            liftIO $ W.readNodeTipStateForTxWrite netLayer
+        (nodeEra, Write.PParamsInAnyRecentEra era pp, timeTranslation) <-
+            liftIO $ W.readNodeTipStateForTxWriteWithEra netLayer
 
         withdrawal <-
             body ^. #withdrawal
@@ -2258,7 +2258,7 @@ selectCoins ctx@ApiLayer{..} argGenChange (ApiT walletId) body = do
                         (txWitnessTagForKey $ keyOfWallet $ walletFlavor @s)
                         db
                     )
-        liftHandler $ W.assertIsVoting netLayer db era pp withdrawal
+        liftHandler $ W.assertIsVoting netLayer db nodeEra era pp withdrawal
         let genChange = W.defaultChangeAddressGen argGenChange
         let paymentOuts = NE.toList $ addressAmountToTxOut <$> body ^. #payments
         let txCtx =
@@ -2651,8 +2651,8 @@ postTransactionOld ctx@ApiLayer{..} argGenChange (ApiT wid) body = do
     let outs = addressAmountToTxOut <$> body ^. #payments
     let md = body ^? #metadata . traverse . #txMetadataWithSchema_metadata
     let mTTL = body ^? #timeToLive . traverse . #getQuantity
-    (Write.PParamsInAnyRecentEra era ledgerPP, _) <-
-        liftIO $ W.readNodeTipStateForTxWrite netLayer
+    (nodeEra, Write.PParamsInAnyRecentEra era ledgerPP, _) <-
+        liftIO $ W.readNodeTipStateForTxWriteWithEra netLayer
     withWorkerCtx ctx wid liftE liftE $ \wrk -> do
         let db = wrk ^. dbLayer
         ttl <- liftIO $ W.transactionExpirySlot ti mTTL
@@ -2664,7 +2664,7 @@ postTransactionOld ctx@ApiLayer{..} argGenChange (ApiT wid) body = do
                     (txWitnessTagForKey $ keyOfWallet $ walletFlavor @s)
                     db
                     apiWdrl
-        liftHandler $ W.assertIsVoting netLayer db era ledgerPP wdrl
+        liftHandler $ W.assertIsVoting netLayer db nodeEra era ledgerPP wdrl
         let txCtx =
                 defaultTransactionCtx
                     { txWithdrawal = wdrl
@@ -2858,8 +2858,8 @@ postTransactionFeeOld
     -> PostTransactionFeeOldData n
     -> Handler ApiFee
 postTransactionFeeOld ctx@ApiLayer{..} (ApiT walletId) body = do
-    (Write.PParamsInAnyRecentEra era pp, timeTranslation) <-
-        liftIO $ W.readNodeTipStateForTxWrite netLayer
+    (nodeEra, Write.PParamsInAnyRecentEra era pp, timeTranslation) <-
+        liftIO $ W.readNodeTipStateForTxWriteWithEra netLayer
 
     let mTTL = body ^? #timeToLive . traverse . #getQuantity
     withWorkerCtx ctx walletId liftE liftE $ \workerCtx -> do
@@ -2874,7 +2874,7 @@ postTransactionFeeOld ctx@ApiLayer{..} (ApiT walletId) body = do
                     (txWitnessTagForKey $ keyOfWallet $ walletFlavor @s)
                     db
                     apiWdrl
-        liftHandler $ W.assertIsVoting netLayer db era pp wdrl
+        liftHandler $ W.assertIsVoting netLayer db nodeEra era pp wdrl
         let outputs = F.toList $ addressAmountToTxOut <$> body ^. #payments
             minCoins =
                 W.calcMinimumCoinValues pp txLayer
@@ -2994,8 +2994,8 @@ constructTransaction api knownPools poolStatus apiWalletId body = do
         let db = wrk ^. dbLayer
             netLayer = wrk ^. networkLayer
 
-        (Write.PParamsInAnyRecentEra era pp, timeTranslation) <-
-            liftIO $ W.readNodeTipStateForTxWrite netLayer
+        (nodeEra, Write.PParamsInAnyRecentEra era pp, timeTranslation) <-
+            liftIO $ W.readNodeTipStateForTxWriteWithEra netLayer
 
         withdrawal <- case body ^. #withdrawal of
             Just SelfWithdraw ->
@@ -3170,6 +3170,7 @@ constructTransaction api knownPools poolStatus apiWalletId body = do
             liftHandler
                 $ W.constructTransaction @n
                     netLayer
+                    nodeEra
                     era
                     pp
                     db
@@ -3605,8 +3606,8 @@ constructSharedTransaction
                 netLayer = wrk ^. networkLayer
 
             currentEpochSlotting <- liftIO $ getCurrentEpochSlotting netLayer
-            (Write.PParamsInAnyRecentEra era pp, timeTranslation) <-
-                liftIO $ W.readNodeTipStateForTxWrite netLayer
+            (nodeEra, Write.PParamsInAnyRecentEra era pp, timeTranslation) <-
+                liftIO $ W.readNodeTipStateForTxWriteWithEra netLayer
             (cp, _, _) <- handler $ W.readWallet wrk
 
             when (isJust (body ^. #vote))
@@ -3663,6 +3664,7 @@ constructSharedTransaction
                         liftHandler
                             $ W.constructUnbalancedSharedTransaction @n
                                 netLayer
+                                nodeEra
                                 era
                                 pp
                                 db
@@ -4931,9 +4933,9 @@ assertSelfWithdrawalVoting
     -> Withdrawal
     -> Handler ()
 assertSelfWithdrawalVoting netLayer db withdrawal = do
-    (Write.PParamsInAnyRecentEra era pp, _) <-
-        liftIO $ W.readNodeTipStateForTxWrite netLayer
-    liftHandler $ W.assertIsVoting netLayer db era pp withdrawal
+    (nodeEra, Write.PParamsInAnyRecentEra era pp, _) <-
+        liftIO $ W.readNodeTipStateForTxWriteWithEra netLayer
+    liftHandler $ W.assertIsVoting netLayer db nodeEra era pp withdrawal
 
 mkApiWalletMigrationPlan
     :: forall n s

@@ -50,9 +50,13 @@ import Cardano.Wallet.Primitive.Types.RewardAccount
     ( RewardAccount (..)
     )
 import Cardano.Wallet.Transaction
-    ( ErrCannotJoin (..)
+    ( DelegationAction (..)
+    , ErrCannotJoin (..)
     , VotingAction (..)
     , Withdrawal (..)
+    )
+import Control.Monad
+    ( forM_
     )
 import Data.Function
     ( on
@@ -117,6 +121,7 @@ import qualified Cardano.Balance.Tx.Eras as Write
 import qualified Cardano.Wallet as W
 import qualified Cardano.Wallet.Delegation as WD
 import qualified Cardano.Wallet.Primitive.Types.Coin as Coin
+import qualified Cardano.Wallet.Read as Read
 import qualified Data.ByteString as BS
 import qualified Data.Set as Set
 
@@ -127,6 +132,86 @@ spec = describe "Cardano.Wallet.DelegationSpec" $ do
             property (prop_guardJoinQuit guardJoinConway)
         it "You can join if you cannot quit Conway" $ do
             property (prop_guardQuitJoin guardJoinConway)
+
+    describe "joinStakePoolActions" $ do
+        let conway = Read.EraValue Read.Conway
+            dijkstra = Read.EraValue Read.Dijkstra
+            joinA = Join pidA
+            joinRegistering = JoinRegisteringKey pidA
+            abstain = Just (Vote Abstain)
+            abstainRegistering = Just (VoteRegisteringKey Abstain)
+            already = Left (W.ErrAlreadyDelegating pidA)
+            alreadyVoting = Left (W.ErrAlreadyDelegatingVoting pidA)
+            states =
+                [ ("an unregistered key", False, NotDelegating)
+                , ("no pool and no vote", True, NotDelegating)
+                , ("a vote and no pool", True, Voting drepA)
+                , ("pool A and no vote", True, Delegating pidA)
+                , ("pool A and a vote", True, DelegatingVoting pidA drepA)
+                , ("pool B and no vote", True, Delegating pidB)
+                , ("pool B and a vote", True, DelegatingVoting pidB drepA)
+                ]
+            -- For each wallet state and request, a join of pool A on a
+            -- Conway node, then on a Dijkstra node.
+            expected = \case
+                (False, _, _) ->
+                    ( Right (joinRegistering, abstainRegistering)
+                    , Right (joinRegistering, Nothing)
+                    )
+                (True, status, request)
+                    | rejoins status -> case request of
+                        NotVotedYet -> (Right (joinA, abstain), already)
+                        NotVotedThisTime -> (already, already)
+                        VotedSameAsBefore -> (alreadyVoting, alreadyVoting)
+                        VotedDifferently ->
+                            (Right (joinA, abstain), Right (joinA, Nothing))
+                    | otherwise -> case request of
+                        NotVotedThisTime ->
+                            (Right (joinA, Nothing), Right (joinA, Nothing))
+                        _ -> (Right (joinA, abstain), Right (joinA, Nothing))
+            rejoins = \case
+                Delegating p -> p == pidA
+                DelegatingVoting p _ -> p == pidA
+                _ -> False
+            requests =
+                [NotVotedYet, NotVotedThisTime, VotedSameAsBefore, VotedDifferently]
+            joinOn nodeEra registered status =
+                WD.joinStakePoolActions
+                    Write.RecentEraConway
+                    nodeEra
+                    registered
+                    WalletDelegation{active = status, next = []}
+                    knownPools
+                    pidA
+                    noRetirementPlanned
+        forM_ states $ \(name, registered, status) ->
+            forM_ requests $ \request ->
+                it ("joins pool A with " <> name <> ", " <> show request)
+                    $ ( joinOn conway registered status request
+                      , joinOn dijkstra registered status request
+                      )
+                        `shouldBe` expected (registered, status, request)
+
+        it "agrees with guardJoin and the Conway vote on a Conway node"
+            $ property
+            $ \registered dlg (NonEmpty pools) pid retirement ->
+                forAll (elements requests) $ \request ->
+                    WD.joinStakePoolActions
+                        Write.RecentEraConway
+                        conway
+                        registered
+                        dlg
+                        (Set.fromList pools)
+                        pid
+                        retirement
+                        request
+                        === conwayJoin
+                            registered
+                            dlg
+                            (Set.fromList pools)
+                            pid
+                            retirement
+                            request
 
     describe "Join/Quit Stake pool unit mockEventSource" $ do
         it "Can rejoin A, when active = A in Conway" $ do
@@ -677,6 +762,29 @@ type GuardJoinFun =
 
 guardJoinConway :: GuardJoinFun
 guardJoinConway = WD.guardJoin Write.RecentEraConway
+
+-- | A join on a Conway node as the wallet decided it before the vote it adds
+-- depended on the node's era: 'WD.guardJoin', then Abstain for an
+-- unregistered key or for a request other than 'NotVotedThisTime'.
+conwayJoin
+    :: Bool
+    -> WalletDelegation
+    -> Set PoolId
+    -> PoolId
+    -> Maybe PoolRetirementEpochInfo
+    -> VoteRequest
+    -> Either ErrCannotJoin (DelegationAction, Maybe VotingAction)
+conwayJoin registered dlg pools pid retirement request = do
+    WD.guardJoin Write.RecentEraConway pools dlg pid retirement request
+    pure
+        ( if registered then Join pid else JoinRegisteringKey pid
+        , if not registered
+            then Just (VoteRegisteringKey Abstain)
+            else
+                if request /= NotVotedThisTime
+                    then Just (Vote Abstain)
+                    else Nothing
+        )
 
 -- Mirror of the Agda law AGDA-5350-SAME in
 -- specifications/Cardano/Wallet/Delegation.agda: a request is rejected

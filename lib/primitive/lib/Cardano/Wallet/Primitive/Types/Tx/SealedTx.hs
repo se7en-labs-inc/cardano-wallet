@@ -6,6 +6,9 @@
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
@@ -33,13 +36,34 @@ module Cardano.Wallet.Primitive.Types.Tx.SealedTx
     )
 where
 
+import Cardano.Ledger.Allegra.Scripts
+    ( pattern RequireTimeExpire
+    , pattern RequireTimeStart
+    )
+import Cardano.Ledger.Alonzo.Scripts
+    ( AlonzoScript (..)
+    )
 import Cardano.Ledger.Api
     ( addrTxWitsL
+    , bodyTxL
     , bootAddrTxWitsL
+    , collateralReturnTxBodyL
+    , outputsTxBodyL
+    , referenceScriptTxOutL
+    , scriptTxWitsL
     , witsTxL
     )
 import Cardano.Ledger.Binary
-    ( DecoderError
+    ( DecoderError (DecoderErrorCustom)
+    )
+import Cardano.Ledger.Dijkstra.TxBody
+    ( subTransactionsTxBodyL
+    )
+import Cardano.Ledger.Shelley.Scripts
+    ( pattern RequireAllOf
+    , pattern RequireAnyOf
+    , pattern RequireMOf
+    , pattern RequireSignature
     )
 import Cardano.Read.Ledger.Tx.CBOR
     ( deserializeTx
@@ -101,9 +125,12 @@ import GHC.Generics
     )
 import Prelude
 
+import qualified Cardano.Ledger.Api as Ledger
 import qualified Cardano.Wallet.Read as Read
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Lazy as BL
+import qualified Data.Foldable as F
+import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
 
@@ -259,9 +286,73 @@ sealedTxFromLedgerTx tx =
 
 -- | Deserialise a transaction to construct a
 -- 'SealedTx'.
+--
+-- The bytes are read in the latest era up to Conway that accepts them, and
+-- otherwise as a Dijkstra transaction. A Dijkstra transaction that carries a
+-- field Conway does not have, such as direct deposits or sub-transactions, is
+-- therefore read as Dijkstra.
+--
+-- The Conway decoder reads a missing @is_valid@ flag as true, so it accepts
+-- the three-element Dijkstra mempool encoding of a transaction without such a
+-- field, and the Dijkstra decoder accepts a Conway transaction whose flag is
+-- true. Such bytes are read as Conway here, exactly as before the Dijkstra
+-- era was read at all, so a transaction stored earlier reads back in the era
+-- it was stored in. The value read is a container for the bytes: every caller
+-- that depends on the era re-reads the bytes with 'sealedTxFromBytes'' in the
+-- era it needs.
+--
+-- A Dijkstra transaction with a native script the wallet cannot represent,
+-- such as one with a guard, is refused, because every reader of a
+-- transaction's scripts converts them to wallet scripts.
+--
+-- When no era accepts the bytes, the error is the one for the latest era up
+-- to Conway.
 sealedTxFromBytes
     :: ByteString -> Either DecoderError SealedTx
-sealedTxFromBytes = sealedTxFromBytes' (EraValue Conway)
+sealedTxFromBytes bs = case sealedTxFromBytes' (EraValue Conway) bs of
+    Right tx -> Right tx
+    Left e -> case deserializeTx (BL.fromStrict bs) of
+        Left _ -> Left e
+        Right (tx :: Read.Tx Dijkstra)
+            | dijkstraScriptsRepresentable tx ->
+                Right $ SealedTx True (EraValue tx) bs
+            | otherwise ->
+                Left
+                    $ DecoderErrorCustom
+                        "Dijkstra transaction"
+                        "a native script has a shape the wallet cannot represent"
+
+-- | Whether every native script that a Dijkstra transaction carries, in its
+-- witnesses, as a reference script of an output, or in a sub-transaction, has
+-- a shape the wallet represents: every shape but a guard.
+dijkstraScriptsRepresentable :: Read.Tx Dijkstra -> Bool
+dijkstraScriptsRepresentable (Read.Tx tx) =
+    all representable
+        $ scriptsOf tx
+            <> refScripts (tx ^. bodyTxL . collateralReturnTxBodyL)
+            <> concatMap scriptsOf (tx ^. bodyTxL . subTransactionsTxBodyL)
+  where
+    scriptsOf
+        :: Ledger.Tx l Ledger.DijkstraEra -> [Ledger.Script Ledger.DijkstraEra]
+    scriptsOf t =
+        Map.elems (t ^. witsTxL . scriptTxWitsL)
+            <> refScripts (t ^. bodyTxL . outputsTxBodyL)
+    refScripts
+        :: Foldable f
+        => f (Ledger.TxOut Ledger.DijkstraEra)
+        -> [Ledger.Script Ledger.DijkstraEra]
+    refScripts = concatMap (F.toList . (^. referenceScriptTxOutL)) . F.toList
+    representable = \case
+        NativeScript script -> nativeRepresentable script
+        PlutusScript _ -> True
+    nativeRepresentable = \case
+        RequireSignature _ -> True
+        RequireAllOf scripts -> all nativeRepresentable scripts
+        RequireAnyOf scripts -> all nativeRepresentable scripts
+        RequireMOf _ scripts -> all nativeRepresentable scripts
+        RequireTimeExpire _ -> True
+        RequireTimeStart _ -> True
+        _ -> False
 
 -- | Deserialise a transaction to construct a
 -- 'SealedTx'.

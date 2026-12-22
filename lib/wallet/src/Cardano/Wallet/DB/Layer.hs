@@ -101,6 +101,7 @@ import Cardano.Wallet.DB.Migration
     )
 import Cardano.Wallet.DB.Sqlite.Migration.New
     ( latestVersion
+    , refuseUnknownVersion
     , runNewStyleMigrations
     )
 import Cardano.Wallet.DB.Sqlite.Migration.Old
@@ -569,6 +570,9 @@ readWalletId = do
 
 -- | Run migrations on a database file.
 -- This will modify the file and may create backup files.
+--
+-- A file whose schema version this wallet does not know is refused before any
+-- migration runs.
 migrateDBFile
     :: Tracer IO DBLog
     -- ^ Tracer for logging
@@ -580,6 +584,7 @@ migrateDBFile
     -- ^ Path of the @.sqlite@ file to migrate.
     -> IO (Either MigrationError ())
 migrateDBFile tr walletF defaultFieldValues fp = runExceptT $ do
+    ExceptT $ checkDBFileVersion tr fp
     ExceptT $ withDBHandle tr fp $ runManualOldMigrations tr oldMigrations
     ExceptT
         $ tryJust matchWrongVersionError
@@ -591,6 +596,16 @@ migrateDBFile tr walletF defaultFieldValues fp = runExceptT $ do
             noManualMigration
             (migrateManually trMigrations $ keyOfWallet walletF)
             defaultFieldValues
+
+-- | Check that the schema version of a database file, if the file exists, is
+-- one that this wallet opens. This writes nothing to the file, but see
+-- 'refuseUnknownVersion' for a transaction that SQLite has to roll back.
+checkDBFileVersion
+    :: Tracer IO DBLog
+    -> FilePath
+    -> IO (Either MigrationError ())
+checkDBFileVersion tr =
+    tryJust matchWrongVersionError . refuseUnknownVersion tr
 
 throwMigrationError :: Either MigrationError a -> IO a
 throwMigrationError = either throwIO pure
@@ -694,6 +709,8 @@ withMigratedDBLayerFromFile bounds wF tr ti wid dbFile action =
 --
 -- Create tables corresponding to the current schema.
 -- Throw an exception if this fails because the file already contains data.
+-- An existing file whose schema version this wallet does not know is refused
+-- before that, because creating the tables starts with setting the version.
 withBootDBLayerFromFile
     :: forall s a
      . PersistAddressBook s
@@ -743,6 +760,7 @@ withBootDBLayerFromFileUsing
     action =
         do
             let trDB = contramap MsgDB tr
+            checkDBFileVersion trDB dbFile >>= throwMigrationError
             res <- withSqliteContextFileUsing
                 bounds
                 trDB

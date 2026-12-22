@@ -1459,6 +1459,8 @@ initializeDBSpec = do
     describe "withLoadDBLayerFromFile" $ do
         it "can read WalletId from historical database"
             $ testWalletId "walletId-v2020-10-07.sqlite"
+        it "brings a historical database to schema version 8"
+            $ testMigratedSchemaVersion "walletId-v2020-10-07.sqlite"
 
 testSchemaVersionUpToDate :: IO ()
 testSchemaVersionUpToDate =
@@ -1471,6 +1473,12 @@ testSchemaVersionUpToDate =
         $ \DBLayer{..} -> do
             version <- atomically getSchemaVersion
             version `shouldBe` latestVersion
+
+testMigratedSchemaVersion :: FilePath -> IO ()
+testMigratedSchemaVersion dbName = do
+    (_, version) <- withDBLayerFromCopiedFile @TestState dbName
+        $ \DBLayer{..} -> atomically getSchemaVersion
+    version `shouldBe` 8
 
 testWalletId :: FilePath -> IO ()
 testWalletId dbName = do

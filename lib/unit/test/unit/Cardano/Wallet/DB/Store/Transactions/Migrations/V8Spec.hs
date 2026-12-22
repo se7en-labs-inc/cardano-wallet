@@ -1,9 +1,9 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE NumericUnderscores #-}
 
--- | The migration of an existing wallet database to schema version 6, which
+-- | The migration of an existing wallet database to schema version 8, which
 -- adds the table of direct deposits.
-module Cardano.Wallet.DB.Store.Transactions.Migrations.V6Spec
+module Cardano.Wallet.DB.Store.Transactions.Migrations.V8Spec
     ( spec
     ) where
 
@@ -37,6 +37,9 @@ import Cardano.Wallet.DB.Store.Checkpoints.Migration
     )
 import Control.Category
     ( (.)
+    )
+import Control.Monad
+    ( forM_
     )
 import Control.Monad.IO.Class
     ( liftIO
@@ -72,6 +75,10 @@ import Test.Hspec
     , shouldBe
     , shouldMatchList
     , shouldReturn
+    , shouldThrow
+    )
+import UnliftIO.Exception
+    ( throwIO
     )
 import Prelude hiding
     ( id
@@ -103,12 +110,49 @@ spec = describe "Direct deposits table migration" $ do
             runMigrations interface path newStyleMigrations
 
             withDatabaseFile interface path (getVersion interface)
-                `shouldReturn` Version 6
+                `shouldReturn` Version 8
             doesFileExist (path <> ".v5.bak") `shouldReturn` True
             tables path
                 `shouldReturn` sort ("tx_direct_deposit" : tablesBefore)
             mapM (rowCount path) tablesBefore `shouldReturn` countsBefore
             rowCount path "tx_direct_deposit" `shouldReturn` 0
+
+    forM_ olderVersions $ \(fixture, version, migrateToVersion) ->
+        it ("brings a version " <> show version <> " database to version 8")
+            $ fmap snd
+            $ withinCopiedFile fixture
+            $ \path _ -> do
+                migrateToVersion path
+                withDatabaseFile interface path (getVersion interface)
+                    `shouldReturn` version
+                runMigrations interface path newStyleMigrations
+                withDatabaseFile interface path (getVersion interface)
+                    `shouldReturn` Version 8
+                elem "tx_direct_deposit" <$> tables path `shouldReturn` True
+
+    it "stays at version 5 when interrupted, and completes when run again"
+        $ fmap snd
+        $ withinCopiedFile walletFile
+        $ \path _ -> do
+            runMigrations interface path toVersion5
+            tablesBefore <- tables path
+            countsBefore <- mapM (rowCount path) tablesBefore
+
+            -- The step has created the table, but the version is not set.
+            let interrupted =
+                    interface
+                        { setVersion = \_ _ -> throwIO $ userError "interrupted"
+                        }
+            runMigrations interrupted path newStyleMigrations
+                `shouldThrow` (== userError "interrupted")
+            withDatabaseFile interface path (getVersion interface)
+                `shouldReturn` Version 5
+            elem "tx_direct_deposit" <$> tables path `shouldReturn` True
+
+            runMigrations interface path newStyleMigrations
+            withDatabaseFile interface path (getVersion interface)
+                `shouldReturn` Version 8
+            mapM (rowCount path) tablesBefore `shouldReturn` countsBefore
 
     it "creates the table that the schema definition describes"
         $ fmap snd
@@ -142,25 +186,44 @@ spec = describe "Direct deposits table migration" $ do
                     <$> selectList [TxDirectDepositTxId ==. tid] []
             stored `shouldMatchList` deposits
 
-    it "leaves a version 6 database as it is"
+    it "leaves a version 8 database as it is"
         $ fmap snd
         $ withinCopiedFile walletFile
         $ \path _ -> do
             runMigrations interface path newStyleMigrations
-            before <- tables path
+            before <- BS.readFile path
             runMigrations interface path newStyleMigrations
-            tables path `shouldReturn` before
-            doesFileExist (path <> ".v6.bak") `shouldReturn` False
+            unchanged <- (== before) <$> BS.readFile path
+            unchanged `shouldBe` True
+            doesFileExist (path <> ".v8.bak") `shouldReturn` False
   where
     walletFile = "api-bench/she.1ceb45b37a94c7022837b5ca14045f11a5927c65.sqlite"
+    -- Of the two databases, the first is at version 2 and the other one is at
+    -- version 3.
+    olderVersions =
+        [ ("before_new_delegation.sqlite", Version 2, \_ -> pure ())
+        , (walletFile, Version 3, \_ -> pure ())
+        ,
+            ( walletFile
+            , Version 4
+            , \path -> runMigrations interface path toVersion4
+            )
+        ,
+            ( walletFile
+            , Version 5
+            , \path -> runMigrations interface path toVersion5
+            )
+        ]
 
 interface :: MigrationInterface IO DBHandle
 interface = newMigrationInterface nullTracer
 
 -- | The migrations that come before the one that adds the table.
 toVersion5 :: Migration (ReadDBHandle IO) 2 5
-toVersion5 =
-    V5.migrateDelegations . migratePrologue . V3.migrateDelegations
+toVersion5 = V5.migrateDelegations . toVersion4
+
+toVersion4 :: Migration (ReadDBHandle IO) 2 4
+toVersion4 = migratePrologue . V3.migrateDelegations
 
 tables :: FilePath -> IO [Text]
 tables path =

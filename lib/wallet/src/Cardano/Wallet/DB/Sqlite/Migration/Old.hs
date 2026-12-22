@@ -22,6 +22,7 @@ module Cardano.Wallet.DB.Sqlite.Migration.Old
     , createSchemaVersionTableIfMissing
     , putSchemaVersion
     , getSchemaVersion
+    , lookupSchemaVersion
     , isFieldPresent
     , isFieldPresentByName
     , onFieldPresent
@@ -1124,6 +1125,19 @@ getSchemaVersion conn =
                     $ SchemaVersion
                     $ fromIntegral int
         _ -> throwString "Database metadata table is corrupt"
+
+-- | Get the schema version if the database has one. Unlike
+-- 'getSchemaVersion', this accepts a database without the metadata table or
+-- with a corrupt one.
+lookupSchemaVersion :: Sqlite.Connection -> IO (Maybe SchemaVersion)
+lookupSchemaVersion conn =
+    isTablePresentByName conn "database_schema_version" >>= \case
+        False -> pure Nothing
+        True ->
+            runSql conn "SELECT version FROM database_schema_version" <&> \case
+                [[PersistInt64 int]]
+                    | int >= 0 -> Just $ SchemaVersion $ fromIntegral int
+                _ -> Nothing
 
 {-----------------------------------------------------------------------------
     SQL helpers

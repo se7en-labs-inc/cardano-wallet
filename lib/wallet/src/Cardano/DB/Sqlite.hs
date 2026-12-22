@@ -46,6 +46,7 @@ module Cardano.DB.Sqlite
     , DBHandle
     , withDBHandle
     , withDBHandleInMemory
+    , withReadOnlyConnection
     , dbConn
     , dbFile
     , dbBackend
@@ -98,6 +99,7 @@ import Control.Lens
     )
 import Control.Monad
     ( join
+    , unless
     , void
     , when
     )
@@ -191,6 +193,9 @@ import GHC.Clock
     )
 import GHC.Generics
     ( Generic
+    )
+import System.Directory
+    ( doesFileExist
     )
 import System.Environment
     ( lookupEnv
@@ -577,6 +582,69 @@ withDBHandle
     -> IO a
 withDBHandle tr fp =
     bracket (newDBHandle tr fp) (closeDBHandleRetrying tr)
+
+-- | Run a query on a database file on a connection that cannot write to it.
+--
+-- A connection made by 'withDBHandle' can change a file even if it is only
+-- read from: it turns on the write-ahead log, and closing it merges a log
+-- that is left over from a crash into the file. This connection does neither,
+-- but it does see the content of such a log.
+--
+-- There is one case in which the file does change. A transaction that was
+-- interrupted in rollback-journal mode leaves a @-journal@ file, and SQLite
+-- does not let a read-only connection read the database until the transaction
+-- is rolled back. The file is then opened and closed once with 'withDBHandle',
+-- which makes SQLite roll it back, and the query is run once more. If that
+-- ordinary connection fails, its error is thrown. Without a @-journal@ file
+-- there is nothing to roll back, and the first error is thrown.
+--
+-- The query is repeated for up to 'readOnlyTimeout' if the database is busy.
+-- The file must exist.
+withReadOnlyConnection
+    :: Tracer IO DBLog
+    -> FilePath
+    -> (Sqlite.Connection -> IO a)
+    -> IO a
+withReadOnlyConnection tr fp action =
+    tryJust isReadOnlyError query >>= \case
+        Right result -> pure result
+        Left e -> do
+            hasJournal <- doesFileExist $ fp <> "-journal"
+            unless hasJournal $ throwIO e
+            withDBHandle tr fp $ const $ pure ()
+            query
+  where
+    query = retryOnBusy tr readOnlyTimeout $ bracket open close action
+    -- SQLite also reports this error for a directory without write access.
+    isReadOnlyError e = case e of
+        SqliteException Sqlite.ErrorReadOnly _ _ -> Just e
+        _ -> Nothing
+    open = do
+        traceWith tr $ MsgOpenSingleConnection fp
+        Sqlite.open $ readOnlyUri fp
+    close conn = do
+        traceWith tr $ MsgCloseSingleConnection fp
+        Sqlite.close conn
+
+-- | How long 'withReadOnlyConnection' waits for a busy database. This is
+-- about as long as 'withDBHandle' waits when it opens one, so that a file that
+-- stays locked is reported as soon.
+readOnlyTimeout :: NominalDiffTime
+readOnlyTimeout = 10
+
+-- | The <https://www.sqlite.org/uri.html URI> that opens a database file in
+-- read-only mode.
+readOnlyUri :: FilePath -> Text
+readOnlyUri fp = "file:" <> authority <> T.concatMap escape path <> "?mode=ro"
+  where
+    path = T.pack fp
+    -- Two leading slashes would start the authority part of the URI.
+    authority = if "//" `T.isPrefixOf` path then "//" else ""
+    escape = \case
+        '%' -> "%25"
+        '?' -> "%3f"
+        '#' -> "%23"
+        c -> T.singleton c
 
 -- | Acquire and release a 'DBHandle' in memory.
 withDBHandleInMemory

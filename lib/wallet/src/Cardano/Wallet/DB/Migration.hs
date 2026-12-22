@@ -20,6 +20,7 @@ module Cardano.Wallet.DB.Migration
       Migration
     , VersionT
     , mkMigration
+    , mkMigrationTo
     , hoistMigration
 
       -- * Run migrations
@@ -27,6 +28,7 @@ module Cardano.Wallet.DB.Migration
     , getTargetVersion
     , MigrationInterface (..)
     , runMigrations
+    , checkVersion
     , ErrWrongVersion (..)
     ) where
 
@@ -44,6 +46,9 @@ import Control.Monad.Class.MonadThrow
     )
 import Control.Monad.Reader
     ( ReaderT (runReaderT)
+    )
+import Data.List
+    ( intersperse
     )
 import Data.Proxy
     ( Proxy (..)
@@ -80,19 +85,47 @@ instance Buildable Version where
 
 -- | A migration path between two database versions.
 --
--- This path contains migration steps between any two consecutive
--- versions in the range @from@ @to@.
-newtype Migration m (from :: VersionT) (to :: VersionT) = Migration [m ()]
+-- This path contains the migration steps that lead from version @from@ to
+-- version @to@, in order. Each step starts at the version where the previous
+-- one ends. A step may span several versions; the versions in between are not
+-- part of the path.
+newtype Migration m (from :: VersionT) (to :: VersionT) = Migration [Step m]
+
+-- | A single migration step, with the version it starts from and the version
+-- it produces.
+data Step m = Step
+    { stepFrom :: Version
+    , stepTo :: Version
+    , stepAction :: m ()
+    }
 
 hoistMigration
     :: (forall x. m x -> n x)
     -> Migration m from to
     -> Migration n from to
-hoistMigration f (Migration steps) = Migration (fmap f steps)
+hoistMigration f (Migration steps) =
+    Migration [Step from to (f action) | Step from to action <- steps]
 
 -- | A migration path between two consecutive versions.
-mkMigration :: forall v m. m () -> Migration m v (v + 1)
-mkMigration m = Migration [m]
+mkMigration :: forall v m. KnownNat v => m () -> Migration m v (v + 1)
+mkMigration action = Migration [Step from (from + 1) action]
+  where
+    from = Version $ natVal (Proxy :: Proxy v)
+
+-- | A migration path that goes from one version to a later one in a single
+-- step.
+--
+-- The database never has a version between the two, and 'checkVersion' does
+-- not accept one that does.
+mkMigrationTo
+    :: forall from to m
+     . (KnownNat from, KnownNat to)
+    => m ()
+    -> Migration m from to
+mkMigrationTo action = Migration [Step from to action]
+  where
+    from = Version $ natVal (Proxy :: Proxy from)
+    to = Version $ natVal (Proxy :: Proxy to)
 
 instance Category (Migration m) where
     id = Migration []
@@ -120,10 +153,34 @@ data MigrationInterface m handle = MigrationInterface
     -- ^ Set the current version.
     }
 
+-- | Check that a database of the given version can be brought to the target
+-- version of the migration path, or is there already.
+--
+-- A version that no step starts from and that is not the target is unknown:
+-- the database was written by a wallet with other migrations, and its content
+-- cannot be interpreted. This holds for a version above the target and for one
+-- that a step passes over.
+--
+-- A version below the start of the path is not unknown, only too old for the
+-- path. 'runMigrations' reports it.
+checkVersion
+    :: forall m vmin vtarget
+     . (KnownNat vmin, KnownNat vtarget)
+    => Migration m vmin vtarget
+    -> Version
+    -> Either ErrWrongVersion ()
+checkVersion migration@(Migration steps) version
+    | version < Version (natVal (Proxy :: Proxy vmin)) = Right ()
+    | version `elem` supported = Right ()
+    | otherwise = Left $ ErrUnknownVersion supported version
+  where
+    supported = map stepFrom steps <> [getTargetVersion migration]
+
 -- | Migrate the given database file.
 --
 -- Throw 'ErrWrongVersion' if the version of the database file
--- is too old or too new for the given migration path.
+-- is too old for the given migration path, and 'ErrUnknownVersion' if it is
+-- not a version of the path.
 runMigrations
     :: forall m vmin vtarget handle
      . (MonadThrow m, KnownNat vmin, KnownNat vtarget)
@@ -139,17 +196,22 @@ runMigrations
     --
     -- @vtarget@ is the version to which the database is migrated.
     -> m ()
-runMigrations interface filepath (Migration steps) = do
-    let nfrom = Version $ natVal (Proxy :: Proxy vmin)
-        nto = Version $ natVal (Proxy :: Proxy vtarget)
-    forM_ (zip [nfrom .. nto] steps)
-        $ uncurry (runMigrationStep interface filepath)
+runMigrations interface filepath migration@(Migration steps) =
+    forM_ steps
+        $ runMigrationStep interface filepath (checkVersion migration)
 
 -- | Error if the database version is not the expected one.
-data ErrWrongVersion = ErrWrongVersion
-    { expectedVersion :: Version
-    , actualVersion :: Version
-    }
+data ErrWrongVersion
+    = -- | The version is older than the migration path.
+      ErrWrongVersion
+        { expectedVersion :: Version
+        , actualVersion :: Version
+        }
+    | -- | The version is not part of the migration path.
+      ErrUnknownVersion
+        { supportedVersions :: [Version]
+        , actualVersion :: Version
+        }
     deriving (Show, Eq, Exception)
 
 instance Buildable ErrWrongVersion where
@@ -158,6 +220,12 @@ instance Buildable ErrWrongVersion where
             <> build expected
             <> ", but found "
             <> build actual
+            <> "."
+    build (ErrUnknownVersion supported actual) =
+        "Database version "
+            <> build actual
+            <> " is not supported by this wallet. Supported versions: "
+            <> mconcat (intersperse ", " $ map build supported)
             <> "."
 
 --------------------------------------------------------------------------------
@@ -168,18 +236,19 @@ runMigrationStep
     :: MonadThrow m
     => MigrationInterface m handle
     -> FilePath
-    -> Version
-    -> ReaderT handle m ()
+    -> (Version -> Either ErrWrongVersion ())
+    -> Step (ReaderT handle m)
     -> m ()
-runMigrationStep MigrationInterface{..} filepath migrateVersion step = do
+runMigrationStep MigrationInterface{..} filepath check Step{..} = do
     actualVersion <- withDatabaseFile filepath getVersion
-    case actualVersion `compare` migrateVersion of
-        LT -> throwIO $ ErrWrongVersion migrateVersion actualVersion
+    either throwIO pure $ check actualVersion
+    case actualVersion `compare` stepFrom of
+        LT -> throwIO $ ErrWrongVersion stepFrom actualVersion
         GT -> skip
         EQ -> do
             backupDatabaseFile filepath actualVersion
             withDatabaseFile filepath $ \handle -> do
-                runReaderT step handle
-                setVersion handle $ actualVersion + 1
+                runReaderT stepAction handle
+                setVersion handle stepTo
   where
     skip = pure ()

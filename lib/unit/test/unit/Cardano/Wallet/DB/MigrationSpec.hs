@@ -9,11 +9,12 @@
 module Cardano.Wallet.DB.MigrationSpec where
 
 import Cardano.Wallet.DB.Migration
-    ( ErrWrongVersion (ErrWrongVersion)
+    ( ErrWrongVersion (ErrUnknownVersion, ErrWrongVersion)
     , Migration
     , MigrationInterface (..)
     , Version (..)
     , mkMigration
+    , mkMigrationTo
     , runMigrations
     )
 import Control.Category
@@ -21,6 +22,9 @@ import Control.Category
     )
 import Control.Exception
     ( WhileHandling (..)
+    )
+import Control.Monad
+    ( forM_
     )
 import Control.Monad.Class.MonadThrow
     ( MonadThrow (..)
@@ -104,6 +108,28 @@ spec = do
               in  runTestMigrations 0 m2
                     `shouldThrow` failure
 
+        it "can do a migration that spans several versions"
+            $ runTestMigrations 0 m15
+            `shouldReturn` Database
+                { version = 5
+                , backups = [0, 1]
+                , state = [1, 5]
+                }
+
+        it "can skip a migration that spans several versions"
+            $ runTestMigrations 5 m15
+            `shouldReturn` Database
+                { version = 5
+                , backups = []
+                , state = []
+                }
+
+        forM_ [2, 3, 4, 6]
+            $ \v ->
+                it ("refuses version " <> show v <> ", which is not on the path")
+                    $ runTestMigrations v m15
+                    `shouldThrow` (== ErrUnknownVersion [0, 1, 5] (Version v))
+
         it "can annotate a successful database action"
             $ runMonadDatabase
                 (Database (Version 0) [] [])
@@ -118,6 +144,13 @@ m1 = mkMigration $ migrate [1]
 
 m2 :: Migration (ReaderT Handle MonadDatabase) 1 2
 m2 = mkMigration $ migrate [2]
+
+-- | From version 1 to version 5 in one step.
+m5 :: Migration (ReaderT Handle MonadDatabase) 1 5
+m5 = mkMigrationTo $ migrate [5]
+
+m15 :: Migration (ReaderT Handle MonadDatabase) 0 5
+m15 = m5 . m1
 
 m12 :: Migration (ReaderT Handle MonadDatabase) 0 2
 m12 = m2 . m1

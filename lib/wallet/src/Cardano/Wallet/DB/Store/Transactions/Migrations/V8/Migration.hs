@@ -1,8 +1,8 @@
 {-# LANGUAGE DataKinds #-}
 
--- | Migration from version 5 to version 6 of the database schema, which adds
+-- | Migration from version 5 to version 8 of the database schema, which adds
 -- the table of the direct deposits that transactions declare.
-module Cardano.Wallet.DB.Store.Transactions.Migrations.V6.Migration
+module Cardano.Wallet.DB.Store.Transactions.Migrations.V8.Migration
     ( migrateDirectDeposits
     ) where
 
@@ -12,7 +12,7 @@ import Cardano.DB.Sqlite
     )
 import Cardano.Wallet.DB.Migration
     ( Migration
-    , mkMigration
+    , mkMigrationTo
     )
 import Control.Monad.Reader
     ( ReaderT (..)
@@ -32,10 +32,11 @@ import qualified Database.Sqlite as Sqlite
 -- the one the schema definition produces, so the two have to agree down to
 -- the spaces.
 -- It does nothing if the table exists, so that the step can be run again
--- if it was interrupted before the schema version was updated.
-migrateDirectDeposits :: Migration (ReadDBHandle IO) 5 6
+-- if it was interrupted before the schema version was updated. Until then the
+-- version is still 5.
+migrateDirectDeposits :: Migration (ReadDBHandle IO) 5 8
 migrateDirectDeposits =
-    mkMigration $ ReaderT $ createDirectDepositTable . dbConn
+    mkMigrationTo $ ReaderT $ createDirectDepositTable . dbConn
 
 createDirectDepositTable :: Sqlite.Connection -> IO ()
 createDirectDepositTable conn = do

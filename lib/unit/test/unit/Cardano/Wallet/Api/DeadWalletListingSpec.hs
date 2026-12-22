@@ -34,6 +34,9 @@ import Cardano.DB.Sqlite
     , noManualMigration
     , withSqliteContextFile
     )
+import Cardano.DB.Sqlite.Migration.Old
+    ( MigrationError (..)
+    )
 import Cardano.Mnemonic
     ( SomeMnemonic (..)
     )
@@ -81,6 +84,7 @@ import Cardano.Wallet.Api.Http.Shelley.Server
     , mkLegacyWallet
     , mkSharedWallet
     , mkShelleyWallet
+    , newApiLayer
     )
 import Cardano.Wallet.Api.Types
     ( ApiActiveSharedWallet
@@ -166,15 +170,24 @@ import Cardano.Wallet.Transaction
 import Cardano.Wallet.Unsafe
     ( someDummyMnemonic
     )
+import Control.Concurrent
+    ( threadDelay
+    )
 import Control.Concurrent.Concierge
     ( newConcierge
     )
 import Control.Exception
     ( SomeException
+    , bracket
+    , finally
     , try
     )
 import Control.Lens
     ( (^.)
+    )
+import Control.Monad
+    ( forM_
+    , forever
     )
 import Control.Tracer
     ( Tracer (..)
@@ -197,8 +210,20 @@ import Data.IORef
     , readIORef
     , writeIORef
     )
+import Data.List
+    ( isSuffixOf
+    )
+import Data.Maybe
+    ( isJust
+    )
 import Data.Proxy
     ( Proxy (..)
+    )
+import Data.Text
+    ( Text
+    )
+import Data.Time.Clock
+    ( UTCTime
     )
 import Database.Persist.Sqlite
     ( PersistValue (..)
@@ -208,7 +233,8 @@ import Servant.Server
     ( runHandler
     )
 import System.Directory
-    ( listDirectory
+    ( doesFileExist
+    , listDirectory
     )
 import System.FilePath
     ( takeExtension
@@ -222,7 +248,9 @@ import Test.Hspec
     , describe
     , it
     , shouldBe
+    , shouldReturn
     , shouldSatisfy
+    , shouldThrow
     )
 import Prelude
 
@@ -232,6 +260,8 @@ import qualified Cardano.Wallet.Read as Read
 import qualified Cardano.Wallet.Registry as Registry
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
+import qualified Data.Text as T
+import qualified Database.Sqlite as Sqlite
 
 spec :: Spec
 spec = describe "A wallet whose worker has exited" $ do
@@ -372,8 +402,142 @@ spec = describe "A wallet whose worker has exited" $ do
             $ withDeadWallet shelleyFixture
             $ \fx -> do
                 file <- dbFile fx
-                setVersion file 99
+                setVersion file 5
                 countOpens fx (load fx) >>= (`shouldSatisfy` (> 1))
+        -- Versions 6 and 7 belong to another line of the wallet, and 9 is
+        -- newer than this wallet.
+        let refusedVersions = [6, 7, 9]
+            isRefusalOf v (MigrationError msg) =
+                all
+                    (`T.isInfixOf` msg)
+                    [ "version " <> T.pack (show v) <> " "
+                    , "Supported versions: 2, 3, 4, 5, 8."
+                    ]
+            Wallet _ _ params = shelleyFixture
+            create fx = withDatabaseBoot (factory fx) (wid fx) params (\_ -> pure ())
+            shouldBeUnchanged file before = do
+                same <- (== before) <$> BS.readFile file
+                same `shouldBe` True
+        forM_ refusedVersions $ \v -> do
+            it
+                ( "refuses to load a version "
+                    <> show v
+                    <> " file and leaves it as it is"
+                )
+                $ withDeadWallet shelleyFixture
+                $ \fx -> do
+                    file <- dbFile fx
+                    setVersion file v
+                    before <- BS.readFile file
+                    -- recorded as migrated by the boot
+                    load fx `shouldThrow` isRefusalOf v
+                    file `shouldBeUnchanged` before
+                    -- not recorded by a new factory
+                    fx' <- restart fx
+                    load fx' `shouldThrow` isRefusalOf v
+                    file `shouldBeUnchanged` before
+                    names <- listDirectory (dir fx)
+                    filter (".bak" `isSuffixOf`) names `shouldBe` []
+            it ("refuses to create a wallet over a version " <> show v <> " file")
+                $ withDeadWallet shelleyFixture
+                $ \fx -> do
+                    file <- dbFile fx
+                    setVersion file v
+                    before <- BS.readFile file
+                    create fx `shouldThrow` isRefusalOf v
+                    file `shouldBeUnchanged` before
+        it "refuses a file by the version in its write-ahead log"
+            $ withDeadWallet shelleyFixture
+            $ \fx -> do
+                file <- dbFile fx
+                let wal = file <> "-wal"
+                -- The files as a crash leaves them: the version is changed in
+                -- the log only.
+                (main, logged) <-
+                    withSqliteContextFile
+                        nullTracer
+                        file
+                        noManualMigration
+                        noAutoMigrations
+                        ( \c -> do
+                            runQuery c
+                                $ rawExecute
+                                    "UPDATE database_schema_version SET version = 7"
+                                    []
+                            (,) <$> BS.readFile file <*> BS.readFile wal
+                        )
+                        >>= either (fail . show) pure
+                BS.writeFile file main
+                BS.writeFile wal logged
+                fx' <- restart fx
+                load fx' `shouldThrow` isRefusalOf (7 :: Int)
+                file `shouldBeUnchanged` main
+                doesFileExist wal `shouldReturn` True
+                wal `shouldBeUnchanged` logged
+        -- The crash is after the pages of a transaction are written and before
+        -- the journal is deleted, so the file shows the version of a
+        -- transaction that did not complete.
+        it "loads a version 5 file after rolling back its journal"
+            $ withDeadWallet shelleyFixture
+            $ \fx -> do
+                file <- dbFile fx
+                setVersion file 5
+                names <- queryFile file "SELECT name FROM wallet"
+                interruptVersionChange file 7
+                fx' <- restart fx
+                load fx'
+                queryFile file "SELECT version FROM database_schema_version"
+                    `shouldReturn` [PersistInt64 8]
+                queryFile file "SELECT name FROM wallet" `shouldReturn` names
+                (,) <$> readIORef (opens fx') <*> readIORef (closes fx')
+                    >>= uncurry shouldBe
+        it "refuses a version 7 file after rolling back its journal"
+            $ withDeadWallet shelleyFixture
+            $ \fx -> do
+                file <- dbFile fx
+                setVersion file 7
+                names <- queryFile file "SELECT name FROM wallet"
+                interruptVersionChange file 5
+                fx' <- restart fx
+                load fx' `shouldThrow` isRefusalOf (7 :: Int)
+                queryFile file "SELECT version FROM database_schema_version"
+                    `shouldReturn` [PersistInt64 7]
+                queryFile file "SELECT name FROM wallet" `shouldReturn` names
+                files <- listDirectory (dir fx)
+                filter (".bak" `isSuffixOf`) files `shouldBe` []
+        it "starts the API with the other wallets when one file is refused"
+            $ withDeadWallet shelleyFixture
+            $ \fx -> do
+                refused <- dbFile fx
+                let other = WalletId (hash ("other-wallet" :: ByteString))
+                withDatabaseBoot (factory fx) other params (\_ -> pure ())
+                setVersion refused 7
+                before <- BS.readFile refused
+                fx' <- restart fx
+                let never = forever $ threadDelay maxBound
+                    ApiLayer{netParams, netLayer, txLayer, _tokenMetadataClient} =
+                        ctx fx'
+                api <-
+                    newApiLayer
+                        nullTracer
+                        netParams
+                        -- The worker of a wallet that loads keeps running.
+                        netLayer
+                            { chainSync = \_ _ -> never
+                            , watchNodeTip = const never
+                            }
+                        txLayer
+                        (factory fx')
+                        _tokenMetadataClient
+                        (\_ _ -> never)
+                let registry = _workerRegistry api
+                    isRegistered = fmap isJust . Registry.lookup registry
+                (mapM isRegistered [wid fx, other] `shouldReturn` [False, True])
+                    `finally` Registry.drain registry
+                ws <- runHandler' $ listWallets (ctx fx') mkShelleyWallet
+                map (getApiT . (^. #id) . fst) (ws :: [(ApiWallet, UTCTime)])
+                    `shouldBe` [other]
+                refused `shouldBeUnchanged` before
   where
     stateOf :: ApiWallet -> SyncProgress
     stateOf w = getApiT (w ^. #state)
@@ -389,6 +553,48 @@ spec = describe "A wallet whose worker has exited" $ do
 
     runHandler' h =
         runHandler h >>= either (fail . show) pure
+
+{-------------------------------------------------------------------------------
+    Database files
+-------------------------------------------------------------------------------}
+
+-- | The first row that a statement returns, on a plain SQLite connection.
+queryConnection :: Sqlite.Connection -> Text -> IO [PersistValue]
+queryConnection conn sql =
+    bracket (Sqlite.prepare conn sql) Sqlite.finalize $ \statement ->
+        Sqlite.step statement >>= \case
+            Sqlite.Row -> Sqlite.columns statement
+            Sqlite.Done -> pure []
+
+-- | The first row that a statement returns.
+queryFile :: FilePath -> Text -> IO [PersistValue]
+queryFile file sql =
+    bracket
+        (Sqlite.open (T.pack file))
+        Sqlite.close
+        (`queryConnection` sql)
+
+-- | Set the schema version of a database in a transaction that is interrupted
+-- in rollback-journal mode after its pages are written and before its journal
+-- is deleted.
+interruptVersionChange :: FilePath -> Int -> IO ()
+interruptVersionChange file version = do
+    let journal = file <> "-journal"
+    leftover <-
+        bracket (Sqlite.open (T.pack file)) Sqlite.close $ \conn -> do
+            queryConnection conn "PRAGMA journal_mode = DELETE"
+                `shouldReturn` [PersistText "delete"]
+            -- The journal is complete without a sync.
+            _ <- queryConnection conn "PRAGMA synchronous = OFF"
+            _ <- queryConnection conn "BEGIN IMMEDIATE"
+            _ <-
+                queryConnection conn
+                    $ "UPDATE database_schema_version SET version = "
+                        <> T.pack (show version)
+            content <- BS.readFile journal
+            _ <- queryConnection conn "COMMIT"
+            pure content
+    BS.writeFile journal leftover
 
 {-------------------------------------------------------------------------------
     Fixture

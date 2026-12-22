@@ -248,6 +248,7 @@ genesisBlockFromTxOuts gp outs =
             , outputs = [out]
             , collateralOutput = Nothing
             , withdrawals = mempty
+            , directDeposits = mempty
             , metadata = Nothing
             , scriptValidity = Nothing
             }

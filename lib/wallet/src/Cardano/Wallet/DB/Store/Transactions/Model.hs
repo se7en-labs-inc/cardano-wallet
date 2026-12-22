@@ -17,6 +17,7 @@ module Cardano.Wallet.DB.Store.Transactions.Model
     ( DeltaTxSet (..)
     , TxSet (..)
     , TxRelation (..)
+    , directDepositOrd
     , tokenCollateralOrd
     , tokenOutOrd
     , mkTxSet
@@ -38,6 +39,7 @@ import Cardano.Wallet.DB.Sqlite.Schema
     , TxCollateral (..)
     , TxCollateralOut (..)
     , TxCollateralOutToken (..)
+    , TxDirectDeposit (..)
     , TxIn (..)
     , TxOut (..)
     , TxOutToken (..)
@@ -123,6 +125,7 @@ import qualified Cardano.Wallet.Primitive.Types.Coin as W
 import qualified Cardano.Wallet.Primitive.Types.TokenBundle as TokenBundle
 import qualified Cardano.Wallet.Primitive.Types.Tx.Tx as W
     ( Tx
+    , TxLevel
     )
 import qualified Cardano.Wallet.Primitive.Types.Tx.Tx as W.Tx
 import qualified Cardano.Wallet.Primitive.Types.Tx.TxIn as W
@@ -151,6 +154,7 @@ data TxRelation
     , outs :: [(TxOut, [TxOutToken])]
     , collateralOuts :: Maybe (TxCollateralOut, [TxCollateralOutToken])
     , withdrawals :: [TxWithdrawal]
+    , directDeposits :: [TxDirectDeposit]
     , cbor :: Maybe CBOR
     }
     deriving (Generic, Eq, Show)
@@ -227,6 +231,11 @@ tokenCollateralOrd = txCollateralOutTokenPolicyId &&& txCollateralOutTokenName
 tokenOutOrd :: TxOutToken -> (TokenPolicyId, AssetName)
 tokenOutOrd = txOutTokenPolicyId &&& txOutTokenName
 
+-- The key to sort TxDirectDeposit, which is the order of the deposits in a
+-- 'W.Tx'.
+directDepositOrd :: TxDirectDeposit -> (W.TxLevel, RewardAccount)
+directDepositOrd = txDirectDepositLevel &&& txDirectDepositAccount
+
 mkTxOut
     :: TxId
     -> (Word32, W.TxOut)
@@ -296,6 +305,20 @@ mkTxWithdrawal tid (txWithdrawalAccount, txWithdrawalAmount) =
   where
     txWithdrawalTxId = tid
 
+mkTxDirectDeposit
+    :: TxId -> ((W.TxLevel, RewardAccount), W.Coin) -> TxDirectDeposit
+mkTxDirectDeposit
+    tid
+    ( (txDirectDepositLevel, txDirectDepositAccount)
+        , txDirectDepositAmount
+        ) =
+        TxDirectDeposit
+            { txDirectDepositTxId = tid
+            , txDirectDepositLevel
+            , txDirectDepositAccount
+            , txDirectDepositAmount
+            }
+
 mkTxRelation :: W.Tx -> TxRelation
 mkTxRelation tx =
     TxRelation
@@ -306,6 +329,8 @@ mkTxRelation tx =
         , collateralOuts = mkTxCollateralOut tid <$> W.Tx.collateralOutput tx
         , withdrawals =
             fmap (mkTxWithdrawal tid) $ Map.toList $ W.Tx.withdrawals tx
+        , directDeposits =
+            fmap (mkTxDirectDeposit tid) $ Map.toList $ W.Tx.directDeposits tx
         , cbor = fst . L.build txCBORPrism . (tid,) <$> txCBOR tx
         }
   where

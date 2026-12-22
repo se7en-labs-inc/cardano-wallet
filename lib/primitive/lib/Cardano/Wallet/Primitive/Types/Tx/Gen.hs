@@ -7,8 +7,10 @@
 
 module Cardano.Wallet.Primitive.Types.Tx.Gen
     ( genTx
+    , genTxLevel
     , genTxScriptValidity
     , shrinkTx
+    , shrinkTxLevel
     , shrinkTxScriptValidity
     , TxWithoutId (..)
     , txWithoutIdToTx
@@ -34,6 +36,7 @@ import Cardano.Wallet.Primitive.Types.RewardAccount.Gen
     )
 import Cardano.Wallet.Primitive.Types.Tx
     ( Tx (..)
+    , TxLevel (..)
     , TxMetadata (..)
     , TxScriptValidity (..)
     )
@@ -45,7 +48,9 @@ import Cardano.Wallet.Primitive.Types.Tx.TxIn
     ( TxIn (..)
     )
 import Cardano.Wallet.Primitive.Types.Tx.TxIn.Gen
-    ( genTxIn
+    ( genTxHash
+    , genTxIn
+    , shrinkTxHash
     , shrinkTxIn
     )
 import Cardano.Wallet.Primitive.Types.Tx.TxOut
@@ -72,6 +77,7 @@ import Test.QuickCheck
     , liftShrink2
     , listOf
     , listOf1
+    , oneof
     , shrinkList
     , shrinkMapBy
     )
@@ -106,6 +112,7 @@ data TxWithoutId = TxWithoutId
     , collateralOutput :: !(Maybe TxOut)
     , metadata :: !(Maybe TxMetadata)
     , withdrawals :: !(Map RewardAccount Coin)
+    , directDeposits :: !(Map (TxLevel, RewardAccount) Coin)
     , scriptValidity :: !(Maybe TxScriptValidity)
     }
     deriving (Eq, Generic, Ord, Show)
@@ -120,6 +127,9 @@ genTxWithoutId =
         <*> liftArbitrary genTxOut
         <*> liftArbitrary genNestedTxMetadata
         <*> genMapWith genRewardAccount genCoinPositive
+        <*> genMapWith
+            (liftArbitrary2 genTxLevel genRewardAccount)
+            genCoinPositive
         <*> liftArbitrary genTxScriptValidity
 
 shrinkTxWithoutId :: TxWithoutId -> [TxWithoutId]
@@ -132,6 +142,9 @@ shrinkTxWithoutId =
         <:> liftShrink shrinkTxOut
         <:> liftShrink shrinkTxMetadata
         <:> shrinkMapWith shrinkRewardAccount shrinkCoinPositive
+        <:> shrinkMapWith
+            (liftShrink2 shrinkTxLevel shrinkRewardAccount)
+            shrinkCoinPositive
         <:> liftShrink shrinkTxScriptValidity
         <:> Nil
 
@@ -141,6 +154,14 @@ txWithoutIdToTx tx@TxWithoutId{..} =
 
 txToTxWithoutId :: Tx -> TxWithoutId
 txToTxWithoutId Tx{..} = TxWithoutId{..}
+
+genTxLevel :: Gen TxLevel
+genTxLevel = oneof [pure TopLevel, SubTxLevel <$> genTxHash]
+
+shrinkTxLevel :: TxLevel -> [TxLevel]
+shrinkTxLevel TopLevel = []
+shrinkTxLevel (SubTxLevel subTxId) =
+    TopLevel : (SubTxLevel <$> shrinkTxHash subTxId)
 
 genTxScriptValidity :: Gen TxScriptValidity
 genTxScriptValidity = genericArbitrary

@@ -211,6 +211,7 @@ mkTx cbor fees ins cins outs cout wdrls md validity =
         , outputs = outs
         , collateralOutput = cout
         , withdrawals = wdrls
+        , directDeposits = mempty
         , metadata = md
         , scriptValidity = validity
         }

@@ -45,6 +45,7 @@ import Cardano.Slotting.Slot
     )
 import Cardano.Wallet.DB.Sqlite.Schema
     ( TxCollateral (..)
+    , TxDirectDeposit (..)
     , TxIn (..)
     , TxMeta (..)
     , TxWithdrawal (..)
@@ -70,6 +71,9 @@ import Cardano.Wallet.DB.Store.Transactions.Model
     , fromTxCollateralOut
     , fromTxOut
     , txCBORPrism
+    )
+import Cardano.Wallet.Primitive.Ledger.Read.Tx
+    ( getDirectDeposits
     )
 import Cardano.Wallet.Primitive.Ledger.Read.Tx.Features.CollateralInputs
     ( getCollateralInputs
@@ -176,6 +180,8 @@ mkTransactionInfoFromRelation
                     fromTxCollateralOut <$> collateralOuts
                 , WT.txInfoWithdrawals =
                     Map.fromList $ map mkTxWithdrawal withdrawals
+                , WT.txInfoDirectDeposits =
+                    Map.fromList $ map mkTxDirectDeposit directDeposits
                 , WT.txInfoMeta = mkTxMetaFromEntity meta
                 , WT.txInfoMetadata = txMetadata
                 , WT.txInfoDepth =
@@ -207,6 +213,10 @@ mkTransactionInfoFromRelation
             , lookupTxOut (mkTxOutKeyCollateral tx) decor
             )
         mkTxWithdrawal w = (txWithdrawalAccount w, txWithdrawalAmount w)
+        mkTxDirectDeposit d =
+            ( (txDirectDepositLevel d, txDirectDepositAccount d)
+            , txDirectDepositAmount d
+            )
 
 mkTxCBOR :: DB.CBOR -> Maybe TxCBOR
 mkTxCBOR = either (const Nothing) (Just . snd) . L.match txCBORPrism
@@ -239,6 +249,7 @@ mkTransactionInfoFromReadTx ti tip tx decor SubmissionMeta{..} status = do
             , WT.txInfoWithdrawals =
                 fold
                     $ value (getWithdrawals . getEraWithdrawals)
+            , WT.txInfoDirectDeposits = value getDirectDeposits
             , WT.txInfoMeta =
                 WT.TxMeta
                     { WT.status = status

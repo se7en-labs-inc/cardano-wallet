@@ -16,6 +16,7 @@
 module Cardano.Wallet.Primitive.Types.Tx
     ( -- * Types
       Tx (..)
+    , TxLevel (..)
     , TxId
     , TxChange (..)
     , TxMetadata (..)
@@ -91,6 +92,7 @@ import Cardano.Wallet.Primitive.Types.Tx.SealedTx
 import Cardano.Wallet.Primitive.Types.Tx.Tx
     ( ScriptWitnessIndex (..)
     , Tx (..)
+    , TxLevel (..)
     , TxMetadata (..)
     , TxMetadataValue (..)
     , TxScriptValidity (..)

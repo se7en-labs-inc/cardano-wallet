@@ -431,6 +431,8 @@ mReadTxHistory ti minWithdrawal order range mstatus maddress db@(Database _ wall
                 collateralOutput tx
             , txInfoWithdrawals =
                 withdrawals tx
+            , txInfoDirectDeposits =
+                directDeposits tx
             , txInfoMeta =
                 meta
             , txInfoDepth =

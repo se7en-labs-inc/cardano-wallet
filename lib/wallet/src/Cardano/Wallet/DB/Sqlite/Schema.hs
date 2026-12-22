@@ -257,6 +257,20 @@ TxWithdrawal
     Primary txWithdrawalTxId txWithdrawalAccount
     deriving Show Generic Eq
 
+-- | A direct deposit into a reward account, declared by a transaction or by
+-- one of its sub-transactions.
+--
+-- As with withdrawals, there is no wallet ID because these values depend
+-- only on the transaction, not the wallet.
+TxDirectDeposit
+    txDirectDepositTxId     TxId                sql=tx_id
+    txDirectDepositLevel    W.TxLevel           sql=level
+    txDirectDepositAccount  W.RewardAccount     sql=account
+    txDirectDepositAmount   W.Coin              sql=amount
+
+    Primary txDirectDepositTxId txDirectDepositLevel txDirectDepositAccount
+    deriving Show Generic Eq
+
 -- A checkpoint for a given wallet is referred to by (wallet_id, slot).
 -- Volatile checkpoint data such as AD state will refer to this table.
 Checkpoint

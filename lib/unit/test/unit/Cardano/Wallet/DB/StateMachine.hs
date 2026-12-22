@@ -191,6 +191,7 @@ import Cardano.Wallet.Primitive.Types.Tx
     ( LocalTxSubmissionStatus (..)
     , SealedTx
     , Tx
+    , TxLevel
     , TxMetadata
     , TxScriptValidity
     , inputs
@@ -870,6 +871,8 @@ instance ToExpr TxCBOR where
     toExpr = toExpr . fst . build eraValueSerialize
 
 deriving instance ToExpr Tx
+
+deriving instance ToExpr TxLevel
 
 deriving instance ToExpr TxScriptValidity
 

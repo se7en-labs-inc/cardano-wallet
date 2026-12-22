@@ -656,12 +656,15 @@ discoverAddressesBlock block s0 = (Delta.Replace s2, s2)
 
     discoverCert s cert = updateOurs s (dlgCertAccount cert)
 
-    -- NOTE: Only outputs and withdrawals can potentially
+    -- NOTE: Only outputs, withdrawals and direct deposits can potentially
     -- result in the extension of the address pool and
     -- the learning of new addresses.
     --
     -- Inputs and collateral are forced to use existing addresses.
-    discoverTx s tx = discoverWithdrawals (discoverOutputs s tx) tx
+    discoverTx s tx =
+        discoverDirectDeposits
+            (discoverWithdrawals (discoverOutputs s tx) tx)
+            tx
     discoverOutputs s tx =
         L.foldl'
             (\s_ out -> updateOurs s_ (out ^. #address))
@@ -669,6 +672,8 @@ discoverAddressesBlock block s0 = (Delta.Replace s2, s2)
             (tx ^. #outputs)
     discoverWithdrawals s tx =
         L.foldl' updateOurs s $ Map.keys (tx ^. #withdrawals)
+    discoverDirectDeposits s tx =
+        L.foldl' updateOurs s $ snd <$> Map.keys (tx ^. #directDeposits)
 
 -- | Perform address and transaction discovery on 'BlockData',
 discoverFromBlockData
@@ -758,7 +763,8 @@ applyBlockEventsToUTxO BlockEvents{slot, blockHeight, transactions, delegations}
 
 -- | Apply the given transaction to the 'UTxO'.
 -- Return 'Just' if and only if the transaction is relevant to the wallet
--- (changes the 'UTxO' set or makes a withdrawal).
+-- (changes the 'UTxO' set, makes a withdrawal from one of its reward
+-- accounts, or makes a direct deposit into one of them).
 --
 -- It satisfies the following property:
 --
@@ -773,7 +779,7 @@ applyOurTxToUTxO
     -> UTxO
     -> Maybe ((Tx, TxMeta), DeltaUTxO, UTxO)
 applyOurTxToUTxO !slot !blockHeight !s !tx !u0 =
-    if hasKnownWithdrawal || not isUnchangedUTxO
+    if hasKnownWithdrawal || hasKnownDirectDeposit || not isUnchangedUTxO
         then Just ((tx{fee = Just (actualFee dir)}, txmeta), du, u)
         else Nothing
   where
@@ -803,7 +809,11 @@ applyOurTxToUTxO !slot !blockHeight !s !tx !u0 =
 
     ourWithdrawalSum = ourWithdrawalSumFromTx s tx
 
-    -- Balance of the UTxO that we received and that we spent
+    -- Balance of the UTxO that we received and that we spent.
+    --
+    -- A direct deposit into one of our reward accounts is not counted as
+    -- received: it adds to the balance of the account, not to the UTxO, and
+    -- the transaction lists it with its other direct deposits.
     received = balance receivedUTxO
     spent =
         balance (u0 `UTxO.restrictedBy` UTxO.excluded du10)
@@ -830,6 +840,8 @@ applyOurTxToUTxO !slot !blockHeight !s !tx !u0 =
 
     hasKnownWithdrawal = ourWithdrawalSum /= mempty
 
+    hasKnownDirectDeposit = hasOurDirectDeposit s tx
+
     -- NOTE 1: The only case where fees can be 'Nothing' is when dealing with
     -- a Byron transaction. In which case fees can actually be calculated as
     -- the delta between inputs and outputs.
@@ -846,6 +858,21 @@ applyOurTxToUTxO !slot !blockHeight !s !tx !u0 =
                 Outgoing -> Just $ distance totalIn totalOut
         totalOut = F.fold (TxOut.coin <$> outputs tx)
         totalIn = TB.getCoin spent
+
+-- | Whether a transaction makes a direct deposit into one of the wallet's
+-- reward accounts, in its own body or in that of one of its
+-- sub-transactions.
+--
+-- Anyone can deposit into any reward account, so such a transaction need
+-- not touch the wallet's UTxO or be signed by the wallet. It changes the
+-- balance of the account, which is why the wallet keeps it in its history.
+-- A transaction that has failed script validation deposits nothing.
+hasOurDirectDeposit
+    :: IsOurs s RewardAccount
+    => s -> Tx -> Bool
+hasOurDirectDeposit s tx
+    | txScriptInvalid tx = False
+    | otherwise = any (ours s . snd) $ Map.keys (tx ^. #directDeposits)
 
 ourWithdrawalSumFromTx
     :: IsOurs s RewardAccount

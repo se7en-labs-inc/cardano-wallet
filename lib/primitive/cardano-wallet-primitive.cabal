@@ -246,6 +246,7 @@ test-suite test
     , cardano-ledger-alonzo
     , cardano-ledger-api
     , cardano-ledger-babbage
+    , cardano-ledger-binary
     , cardano-ledger-conway
     , cardano-ledger-core
     , cardano-ledger-core:testlib
@@ -261,6 +262,7 @@ test-suite test
     , cardano-wallet-read
     , cardano-wallet-test-utils
     , cardano-wallet-tracing
+    , cborg
     , containers
     , crypto-primitives
     , deepseq
@@ -296,6 +298,7 @@ test-suite test
     Cardano.Wallet.Primitive.CollateralSpec
     Cardano.Wallet.Primitive.Ledger.ConvertSpec
     Cardano.Wallet.Primitive.Ledger.PraosProducerSpec
+    Cardano.Wallet.Primitive.Ledger.Read.DirectDepositsSpec
     Cardano.Wallet.Primitive.Ledger.Read.TxSpec
     Cardano.Wallet.Primitive.Ledger.ShelleySpec
     Cardano.Wallet.Primitive.SlottingSpec

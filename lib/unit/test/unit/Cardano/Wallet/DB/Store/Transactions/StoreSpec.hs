@@ -30,6 +30,9 @@ import Cardano.Wallet.DB.Fixtures
     , withDBInMemory
     , withStoreProp
     )
+import Cardano.Wallet.DB.Sqlite.Migration.New
+    ( runNewStyleMigrations
+    )
 import Cardano.Wallet.DB.Sqlite.Types
     ( TxId (TxId)
     )
@@ -65,6 +68,9 @@ import Control.Monad
     ( forM_
     , (<=<)
     , (>=>)
+    )
+import Control.Tracer
+    ( nullTracer
     )
 import Data.Delta
     ( Delta (..)
@@ -162,8 +168,9 @@ spec = do
                 , "api-bench/rnd.423b423718660431ebfe9c761cd72e64ee5065ac.sqlite"
                 ]
             $ \relPath -> withinCopiedFile relPath
-                $ \path -> withDBFromFile path
-                    $ \db -> do
+                $ \path -> do
+                    runNewStyleMigrations nullTracer path
+                    withDBFromFile path $ \db -> do
                         Right (TxSet txSet) <-
                             runQuery db $ loadS mkStoreTransactions
                         let cbors =

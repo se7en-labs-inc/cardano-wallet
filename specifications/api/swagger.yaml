@@ -1538,6 +1538,56 @@ x-transactionWithdrawals: &transactionWithdrawals
       stake_address: *stakeAddress
       amount: *amount
 
+x-transactionDirectDeposits: &transactionDirectDeposits
+  description: |
+    A list of the direct deposits into stake addresses that the transaction
+    declares, in its own body and in the bodies of its sub-transactions.
+    Only a transaction from the Dijkstra era makes direct deposits; for any
+    other transaction the list is empty. A transaction that failed script
+    validation makes none of the deposits it declares.
+
+    A sub-transaction can have an entry of its own in the history, next to
+    the entry of the top-level transaction that carries it. A deposit that
+    the sub-transaction declares is then listed in both entries, with the
+    same `level`: an object that names the sub-transaction. It is one
+    deposit, so do not add it up across the two entries. The `level` and the
+    `stake_address` together tell the deposits of a transaction apart, in
+    either entry.
+
+    A deposit into one of the wallet's stake addresses is not part of the
+    transaction's amount.
+  type: array
+  minItems: 0
+  items:
+    type: object
+    additionalProperties: false
+    required:
+      - stake_address
+      - amount
+      - ours
+      - level
+    properties:
+      stake_address: *stakeAddress
+      amount: *amount
+      ours:
+        description: Whether the stake address belongs to the wallet.
+        type: boolean
+      level:
+        description: |
+          The body that declares the deposit: "top" for the body of a
+          top-level transaction, or an object naming the sub-transaction
+          whose body declares it. In the entry of a sub-transaction, the
+          object names that entry's own `id`, and "top" does not occur.
+        oneOf:
+          - type: string
+            enum: ["top"]
+          - type: object
+            additionalProperties: false
+            required:
+              - sub_transaction
+            properties:
+              sub_transaction: *transactionId
+
 x-ours: &ours
   type: string
   enum: ["ours"]
@@ -3125,6 +3175,7 @@ components:
         - outputs
         - withdrawals
         - status
+        - direct_deposits
       properties:
         id: *transactionId
         amount:
@@ -3165,6 +3216,7 @@ components:
           type: array
           minItems: 0
           items: *extraSignatureHash
+        direct_deposits: *transactionDirectDeposits
 
     x-txBody: &txBody
       oneOf:

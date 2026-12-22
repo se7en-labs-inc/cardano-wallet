@@ -152,6 +152,7 @@ import Cardano.Wallet.Api.Types
     , ApiDecodedTransaction (..)
     , ApiDelegationAction (..)
     , ApiDeregisterPool (..)
+    , ApiDirectDeposit (..)
     , ApiEncryptMetadata (..)
     , ApiEncryptMetadataMethod (..)
     , ApiEraBuild (..)
@@ -215,6 +216,7 @@ import Cardano.Wallet.Api.Types
     , ApiTxId (..)
     , ApiTxInput (..)
     , ApiTxInputGeneral (..)
+    , ApiTxLevel (..)
     , ApiTxMetadata (..)
     , ApiTxOutputGeneral (..)
     , ApiUtxoStatistics (..)
@@ -2953,6 +2955,7 @@ instance HasSNetworkId n => Arbitrary (ApiTransaction n) where
             <*> arbitrary
             <*> arbitrary
             <*> arbitrary
+            <*> genDirectDeposits
       where
         genInputs =
             Test.QuickCheck.scale (`mod` 3) arbitrary
@@ -2964,6 +2967,19 @@ instance HasSNetworkId n => Arbitrary (ApiTransaction n) where
             Test.QuickCheck.scale (`mod` 3) arbitrary
         genCollateralOutputs =
             Test.QuickCheck.scale (`mod` 3) arbitrary
+        genDirectDeposits =
+            Test.QuickCheck.scale (`mod` 3) arbitrary
+
+instance Arbitrary (ApiDirectDeposit (t :: NetworkDiscriminant)) where
+    arbitrary =
+        ApiDirectDeposit
+            <$> arbitrary
+            <*> arbitrary
+            <*> arbitrary
+            <*> arbitrary
+
+instance Arbitrary ApiTxLevel where
+    arbitrary = oneof [pure ApiTopLevel, ApiSubTxLevel <$> arbitrary]
 
 instance Arbitrary TxScriptValidity where
     arbitrary = genTxScriptValidity

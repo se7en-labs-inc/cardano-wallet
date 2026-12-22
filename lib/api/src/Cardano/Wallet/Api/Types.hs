@@ -87,6 +87,7 @@ module Cardano.Wallet.Api.Types
     , ApiDecodedTransaction (..)
     , ApiDelegationAction (..)
     , ApiDeregisterPool (..)
+    , ApiDirectDeposit (..)
     , ApiDRepInfo (..)
     , ApiDRepSummary (..)
     , ApiDRepCredential (..)
@@ -146,6 +147,7 @@ module Cardano.Wallet.Api.Types
     , ApiTxId (..)
     , ApiTxInput (..)
     , ApiTxInputGeneral (..)
+    , ApiTxLevel (..)
     , ApiTxMetadata (..)
     , ApiTxOutputGeneral (..)
     , ApiUtxoStatistics (..)
@@ -389,8 +391,10 @@ import Cardano.Wallet.Api.Types.Transaction
     ( AddressAmount (..)
     , ApiAddress (..)
     , ApiDecodedTransaction (..)
+    , ApiDirectDeposit (..)
     , ApiPostPolicyKeyData (..)
     , ApiTxInputGeneral (..)
+    , ApiTxLevel (..)
     , ApiTxMetadata (..)
     , ApiTxOutput
     , ApiTxOutputGeneral (..)
@@ -1876,6 +1880,7 @@ data ApiTransaction (n :: NetworkDiscriminant) = ApiTransaction
     , validityInterval :: Maybe ApiValidityIntervalExplicit
     , scriptIntegrity :: Maybe (ApiT (Hash "ScriptIntegrity"))
     , extraSignatures :: [ApiT (Hash "ExtraSignature")]
+    , directDeposits :: [ApiDirectDeposit n]
     }
     deriving (Eq, Generic, Show)
     deriving (FromJSON, ToJSON) via DefaultRecord (ApiTransaction n)

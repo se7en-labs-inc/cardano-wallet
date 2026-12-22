@@ -32,6 +32,7 @@ import Cardano.Wallet.Primitive.Types.RewardAccount
     )
 import Cardano.Wallet.Primitive.Types.Tx.Tx
     ( Tx (..)
+    , TxLevel
     , TxMetadata
     , TxScriptValidity
     )
@@ -89,6 +90,9 @@ data TransactionInfo = TransactionInfo
     -- ^ An output that is only created if a transaction script fails.
     , txInfoWithdrawals :: Map RewardAccount Coin
     -- ^ Withdrawals on this transaction.
+    , txInfoDirectDeposits :: Map (TxLevel, RewardAccount) Coin
+    -- ^ Direct deposits declared by this transaction and by its
+    -- sub-transactions.
     , txInfoMeta :: TxMeta
     -- ^ Other information calculated from the transaction.
     , txInfoDepth :: Quantity "block" Natural
@@ -118,6 +122,7 @@ fromTransactionInfo info =
         , outputs = txInfoOutputs info
         , collateralOutput = txInfoCollateralOutput info
         , withdrawals = txInfoWithdrawals info
+        , directDeposits = txInfoDirectDeposits info
         , metadata = txInfoMetadata info
         , scriptValidity = txInfoScriptValidity info
         }

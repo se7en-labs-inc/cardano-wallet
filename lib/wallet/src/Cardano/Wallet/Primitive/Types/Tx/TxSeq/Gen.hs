@@ -345,6 +345,7 @@ genTxFromUTxO genAddr u = do
                         $ zipWith TxOut collateralOutputAddresses collateralOutputBundles
                 , metadata = Nothing
                 , withdrawals
+                , directDeposits = mempty
                 , scriptValidity
                 }
 

@@ -962,6 +962,7 @@ fileModeSpec = do
                                     ]
                                 , collateralOutput = Nothing
                                 , withdrawals = mempty
+                                , directDeposits = mempty
                                 , metadata = Nothing
                                 , scriptValidity = Just TxScriptValid
                                 }
@@ -1008,6 +1009,7 @@ fileModeSpec = do
                                             addr1
                                             (coinToBundle 7)
                                 , withdrawals = mempty
+                                , directDeposits = mempty
                                 , metadata = Nothing
                                 , scriptValidity = Just TxScriptInvalid
                                 }
@@ -1065,6 +1067,7 @@ fileModeSpec = do
                                     ]
                                 , collateralOutput = Nothing
                                 , withdrawals = mempty
+                                , directDeposits = mempty
                                 , metadata = Nothing
                                 , scriptValidity = Just TxScriptValid
                                 }
@@ -1106,6 +1109,7 @@ fileModeSpec = do
                                                 [TxOut ourAddr (coinToBundle 4)]
                                             , collateralOutput = Nothing
                                             , withdrawals = mempty
+                                            , directDeposits = mempty
                                             , metadata = Nothing
                                             , scriptValidity = Nothing
                                             }
@@ -1140,6 +1144,7 @@ fileModeSpec = do
                                         ]
                                     , collateralOutput = Nothing
                                     , withdrawals = mempty
+                                    , directDeposits = mempty
                                     , metadata = Nothing
                                     , scriptValidity = Nothing
                                     }
@@ -1937,6 +1942,7 @@ testMigrationSubmissionsEncoding wid dbName = do
             , "tx_collateral_out"
             , "tx_collateral_out_token"
             , "tx_withdrawal"
+            , "tx_direct_deposit"
             , "c_b_o_r"
             ]
 
@@ -2002,6 +2008,7 @@ testTxs = [(tx1, meta1), (tx2, meta2)]
             , outputs = [TxOut (Address "addr1") (coinToBundle 10)]
             , collateralOutput = Nothing
             , withdrawals = mempty
+            , directDeposits = mempty
             , metadata = Nothing
             , scriptValidity = Nothing
             }
@@ -2032,6 +2039,7 @@ testTxs = [(tx1, meta1), (tx2, meta2)]
                 ]
             , collateralOutput = Nothing
             , withdrawals = mempty
+            , directDeposits = mempty
             , metadata = Nothing
             , scriptValidity = Nothing
             }

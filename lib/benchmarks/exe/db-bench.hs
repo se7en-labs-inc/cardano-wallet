@@ -792,6 +792,7 @@ mkTxHistory numTx numInputs numOutputs numAssets range =
                 -- TODO: [ADP-1670]
                 Nothing
             , withdrawals = mempty
+            , directDeposits = mempty
             , metadata = Nothing
             , scriptValidity = Nothing
             }

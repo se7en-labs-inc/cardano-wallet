@@ -17,10 +17,12 @@ module Cardano.Wallet.Api.Types.Transaction
     ( AddressAmount (..)
     , ApiAssetMintBurn
     , ApiDecodedTransaction (..)
+    , ApiDirectDeposit (..)
     , ApiPostPolicyKeyData (..)
     , ApiTxInputGeneral (..)
     , ApiTxMetadata (..)
     , ApiTxOutput
+    , ApiTxLevel (..)
     , ApiTxOutputGeneral (..)
     , ApiValidityIntervalExplicit (..)
     , ApiWalletInput (..)
@@ -370,6 +372,41 @@ data ApiWithdrawal (n :: NetworkDiscriminant) = ApiWithdrawal
     }
     deriving (Eq, Generic, Show)
     deriving (FromJSON, ToJSON) via DefaultRecord (ApiWithdrawal n)
+    deriving anyclass (NFData)
+
+-- | The body of a transaction that declares a direct deposit: the body of
+-- the transaction itself, or that of one of its sub-transactions.
+--
+-- Encoded as @"top"@, or as @{"sub_transaction": <id>}@.
+data ApiTxLevel
+    = ApiTopLevel
+    | ApiSubTxLevel !(ApiT (Hash "Tx"))
+    deriving (Eq, Generic, Show)
+    deriving anyclass (NFData)
+
+instance ToJSON ApiTxLevel where
+    toJSON ApiTopLevel = String "top"
+    toJSON (ApiSubTxLevel subTxId) = object ["sub_transaction" .= subTxId]
+
+instance FromJSON ApiTxLevel where
+    parseJSON (String "top") = pure ApiTopLevel
+    parseJSON v =
+        prependFailure "parsing ApiTxLevel failed, "
+            $ withObject
+                "ApiTxLevel"
+                (fmap ApiSubTxLevel . (.: "sub_transaction"))
+                v
+
+-- | A direct deposit into a reward account.
+data ApiDirectDeposit (n :: NetworkDiscriminant) = ApiDirectDeposit
+    { stakeAddress :: !(ApiRewardAccount n)
+    , amount :: !ApiAmount
+    , ours :: !Bool
+    -- ^ Whether the reward account belongs to the wallet.
+    , level :: !ApiTxLevel
+    }
+    deriving (Eq, Generic, Show)
+    deriving (FromJSON, ToJSON) via DefaultRecord (ApiDirectDeposit n)
     deriving anyclass (NFData)
 
 instance HasSNetworkId n => FromJSON (ApiWithdrawalGeneral n) where

@@ -35,13 +35,19 @@ import Cardano.Wallet.Api.Http.Server.Handlers.NetworkInformation
 import Cardano.Wallet.Api.Http.Shelley.Server
     ( IsServerError (..)
     , depositReturnedFromCertificates
+    , depositTakenByBody
     , getNetworkClock
     , liftHandler
+    , mkApiDirectDeposit
     )
 import Cardano.Wallet.Api.Types
-    ( ApiEraBuild (..)
+    ( ApiDirectDeposit (..)
+    , ApiEraBuild (..)
     , ApiEraBuilds (..)
     , ApiNetworkInformation (..)
+    , ApiRewardAccount (..)
+    , ApiT (..)
+    , ApiTxLevel (..)
     , ApiWalletCapabilities (..)
     , ApiWalletFeatures (..)
     , ApiWalletMode (..)
@@ -65,7 +71,8 @@ import Cardano.Wallet.Network
     ( NetworkLayer (..)
     )
 import Cardano.Wallet.Primitive.NetworkId
-    ( NetworkId (..)
+    ( NetworkDiscriminant (..)
+    , NetworkId (..)
     )
 import Cardano.Wallet.Primitive.Slotting
     ( PastHorizonException
@@ -87,11 +94,29 @@ import Cardano.Wallet.Primitive.Types
     , SlotNo (..)
     , StartTime (..)
     )
+import Cardano.Wallet.Primitive.Types.Address
+    ( Address (..)
+    )
 import Cardano.Wallet.Primitive.Types.Coin
     ( Coin (..)
     )
+import Cardano.Wallet.Primitive.Types.Hash
+    ( Hash (..)
+    )
 import Cardano.Wallet.Primitive.Types.RewardAccount
     ( RewardAccount (..)
+    )
+import Cardano.Wallet.Primitive.Types.Tx.Tx
+    ( TxLevel (..)
+    )
+import Cardano.Wallet.Primitive.Types.Tx.TxIn
+    ( TxIn (..)
+    )
+import Cardano.Wallet.Primitive.Types.Tx.TxMeta
+    ( Direction (..)
+    )
+import Cardano.Wallet.Primitive.Types.Tx.TxOut
+    ( TxOut (..)
     )
 import Cardano.Wallet.Tracing.Trace
     ( nullTracer
@@ -190,12 +215,15 @@ import Prelude
 import qualified Cardano.Balance.Tx.Eras as Write
 import qualified Cardano.Balance.Tx.Tx as Write
 import qualified Cardano.Wallet as W
+import qualified Cardano.Wallet.Api.Types.Amount as ApiAmount
 import qualified Cardano.Wallet.Primitive.SyncProgress as S
 import qualified Cardano.Wallet.Primitive.Types.EpochNo as Epoch
 import qualified Cardano.Wallet.Primitive.Types.Pool as Pool
+import qualified Cardano.Wallet.Primitive.Types.TokenBundle as TokenBundle
 import qualified Cardano.Wallet.Read as Read
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Lazy as BL
+import qualified Data.Map.Strict as Map
 import qualified Ouroboros.Consensus.HardFork.History.EraParams as HF
 import qualified Ouroboros.Consensus.HardFork.History.Qry as HF
 import qualified Ouroboros.Consensus.HardFork.History.Summary as HF
@@ -207,6 +235,8 @@ spec = do
     walletCapabilitiesSpec
     errorHandlingSpec
     depositReturnedSpec
+    depositTakenSpec
+    directDepositSpec
 
 serverSpec :: Spec
 serverSpec = describe "API Server" $ do
@@ -688,3 +718,145 @@ depositReturnedSpec = describe "depositReturnedFromCertificates" $ do
                 ]
             )
             `shouldBe` 2_500_000
+
+depositTakenSpec :: Spec
+depositTakenSpec = describe "depositTakenByBody" $ do
+    let
+        ownId = Hash "own"
+        otherId = Hash "other"
+        account = FromKeyHash "account"
+        input n = (TxIn (Hash "source") 0, Just (output n))
+        output = TxOut (Address "address") . TokenBundle.fromCoin . Coin
+        fee = Just (Coin 200_000)
+        depositAt txLevel n = Map.singleton (txLevel, account) (Coin n)
+
+    it "leaves out a direct deposit of a top-level transaction" $ do
+        depositTakenByBody
+            Outgoing
+            ownId
+            [input 100_000_000]
+            mempty
+            [output 79_800_000]
+            fee
+            (depositAt TopLevel 20_000_000)
+            `shouldBe` 0
+
+    it "leaves out a direct deposit that a withdrawal pays for" $ do
+        depositTakenByBody
+            Outgoing
+            ownId
+            [input 10_000_000]
+            (Map.singleton account (Coin 20_200_000))
+            [output 10_000_000]
+            fee
+            (depositAt TopLevel 20_000_000)
+            `shouldBe` 0
+
+    it "keeps a registration deposit next to a direct deposit" $ do
+        depositTakenByBody
+            Outgoing
+            ownId
+            [input 100_000_000]
+            mempty
+            [output 77_800_000]
+            fee
+            (depositAt TopLevel 20_000_000)
+            `shouldBe` 2_000_000
+
+    it "leaves out a direct deposit in the sub-transaction's own entry" $ do
+        depositTakenByBody
+            Outgoing
+            ownId
+            [input 30_000_000]
+            mempty
+            [output 25_000_000]
+            (Just (Coin 0))
+            (depositAt (SubTxLevel ownId) 5_000_000)
+            `shouldBe` 0
+
+    it "counts what a top-level body provides for a sub-transaction" $ do
+        depositTakenByBody
+            Outgoing
+            ownId
+            [input 100_000_000]
+            mempty
+            [output 89_800_000]
+            fee
+            (depositAt (SubTxLevel otherId) 10_000_000)
+            `shouldBe` 10_000_000
+
+    it "is the registration deposit when there are no direct deposits" $ do
+        depositTakenByBody
+            Outgoing
+            ownId
+            [input 100_000_000]
+            mempty
+            [output 97_800_000]
+            fee
+            mempty
+            `shouldBe` 2_000_000
+
+    it "is 0 when the known inputs do not cover the outputs" $ do
+        depositTakenByBody
+            Outgoing
+            ownId
+            [input 1_000_000]
+            mempty
+            [output 97_800_000]
+            fee
+            mempty
+            `shouldBe` 0
+
+    it "is 0 for an incoming transaction" $ do
+        depositTakenByBody
+            Incoming
+            ownId
+            [input 100_000_000]
+            mempty
+            [output 50_000_000]
+            fee
+            (depositAt TopLevel 20_000_000)
+            `shouldBe` 0
+
+directDepositSpec :: Spec
+directDepositSpec = describe "mkApiDirectDeposit" $ do
+    let
+        ourAccount = FromKeyHash "account"
+        subTxId = Hash "sub-transaction"
+        deposit ourAcct txLevel acct =
+            mkApiDirectDeposit
+                @('Testnet 0)
+                ourAcct
+                ((txLevel, acct), Coin 5_000_000)
+        expected acct isOurs apiLevel =
+            ApiDirectDeposit
+                { stakeAddress = ApiRewardAccount acct
+                , amount = ApiAmount.fromCoin (Coin 5_000_000)
+                , ours = isOurs
+                , level = apiLevel
+                }
+
+    it "marks a deposit into the wallet's account as ours" $ do
+        deposit (Just ourAccount) TopLevel ourAccount
+            `shouldBe` expected ourAccount True ApiTopLevel
+
+    it "names the sub-transaction that declares a deposit" $ do
+        deposit (Just ourAccount) (SubTxLevel subTxId) ourAccount
+            `shouldBe` expected
+                ourAccount
+                True
+                (ApiSubTxLevel (ApiT subTxId))
+
+    it "does not mark a deposit into another account" $ do
+        let other = FromKeyHash "other"
+        deposit (Just ourAccount) TopLevel other
+            `shouldBe` expected other False ApiTopLevel
+
+    it "does not mark a script account with the same hash" $ do
+        let script = FromScriptHash "account"
+        deposit (Just ourAccount) TopLevel script
+            `shouldBe` expected script False ApiTopLevel
+
+    it "marks nothing for a wallet without a reward account" $ do
+        deposit Nothing TopLevel ourAccount
+            `shouldBe` expected ourAccount False ApiTopLevel

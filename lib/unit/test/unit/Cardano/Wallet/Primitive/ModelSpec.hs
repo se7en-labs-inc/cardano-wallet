@@ -79,6 +79,7 @@ import Cardano.Wallet.Primitive.Types
     , Slot
     , SlotId (..)
     , SlotNo (..)
+    , WithOrigin (..)
     )
 import Cardano.Wallet.Primitive.Types.Address
     ( Address (..)
@@ -110,6 +111,7 @@ import Cardano.Wallet.Primitive.Types.TokenBundle
     )
 import Cardano.Wallet.Primitive.Types.Tx
     ( Tx (..)
+    , TxLevel (..)
     , TxScriptValidity (..)
     , collateralInputs
     , inputs
@@ -237,9 +239,11 @@ import Generics.SOP
     ( NP (..)
     )
 import Test.Hspec
-    ( Spec
+    ( Expectation
+    , Spec
     , describe
     , it
+    , shouldBe
     , shouldSatisfy
     )
 import Test.QuickCheck
@@ -448,6 +452,32 @@ spec = do
             $ property prop_applyOurTxToUTxO_allOurs
         it "prop_applyOurTxToUTxO_someOurs"
             $ property prop_applyOurTxToUTxO_someOurs
+
+    describe "Applying direct deposits of another party" $ do
+        it "keeps a deposit into our reward account"
+            $ keepsDirectDeposit Nothing TopLevel ourRewardAccount
+        it
+            "keeps a deposit into our reward account when the scripts are valid"
+            $ keepsDirectDeposit
+                (Just TxScriptValid)
+                TopLevel
+                ourRewardAccount
+        it
+            "keeps a deposit that a sub-transaction makes into our reward account"
+            $ keepsDirectDeposit
+                Nothing
+                (SubTxLevel $ Hash "sub-transaction")
+                ourRewardAccount
+        it "drops a deposit into a reward account that is not ours"
+            $ dropsDirectDeposit Nothing TopLevel
+            $ FromKeyHash
+            $ BS.replicate 28 1
+        it
+            "drops a deposit into our reward account when the scripts are invalid"
+            $ dropsDirectDeposit
+                (Just TxScriptInvalid)
+                TopLevel
+                ourRewardAccount
 
     describe "Address discovery" $ do
         it "discoverAddressesBlock ~ isOurTx"
@@ -1087,6 +1117,53 @@ prop_applyOurTxToUTxO_someOurs ourState slot blockHeight tx utxo =
     shouldHaveResult :: Bool
     shouldHaveResult = evalState (isOurTx tx utxo) ourState
 
+-- | The wallet lists the transaction, as an incoming one that neither changes
+-- the UTxO nor has an amount of its own.
+keepsDirectDeposit
+    :: Maybe TxScriptValidity -> TxLevel -> RewardAccount -> Expectation
+keepsDirectDeposit validity level account = do
+    result `shouldBe` Just (Incoming, Coin 0, mempty, mempty)
+    evalState (isOurTx tx mempty) ownsNoAddress `shouldBe` True
+  where
+    tx = txWithDirectDeposit validity level account
+    result = do
+        ((_, meta), delta, utxo') <-
+            applyOurTxToUTxO (At 1) (Quantity 1) ownsNoAddress tx mempty
+        pure (meta ^. #direction, meta ^. #amount, delta, utxo')
+
+-- | The wallet does not list the transaction.
+dropsDirectDeposit
+    :: Maybe TxScriptValidity -> TxLevel -> RewardAccount -> Expectation
+dropsDirectDeposit validity level account = do
+    isJust (applyOurTxToUTxO (At 1) (Quantity 1) ownsNoAddress tx mempty)
+        `shouldBe` False
+    evalState (isOurTx tx mempty) ownsNoAddress `shouldBe` False
+  where
+    tx = txWithDirectDeposit validity level account
+
+-- | A wallet that owns 'ourRewardAccount' and no address.
+ownsNoAddress :: WalletState
+ownsNoAddress = WalletState mempty mempty
+
+-- | A transaction whose input and output belong to another party, with one
+-- direct deposit.
+txWithDirectDeposit
+    :: Maybe TxScriptValidity -> TxLevel -> RewardAccount -> Tx
+txWithDirectDeposit validity level account =
+    Tx
+        { txId = Hash "deposit"
+        , txCBOR = Nothing
+        , fee = Just (Coin 200000)
+        , resolvedInputs = [(TxIn (Hash "source") 0, Nothing)]
+        , resolvedCollateralInputs = []
+        , outputs = [TxOut (Address "another party") (coinToBundle 1000000)]
+        , collateralOutput = Nothing
+        , withdrawals = mempty
+        , directDeposits = Map.singleton (level, account) (Coin 50000000)
+        , metadata = Nothing
+        , scriptValidity = validity
+        }
+
 {-------------------------------------------------------------------------------
                                Address discovery
 -------------------------------------------------------------------------------}
@@ -1129,6 +1206,7 @@ isOurTx tx u
                 [ txHasRelevantInput
                 , txHasRelevantOutput
                 , txHasRelevantWithdrawal
+                , txHasRelevantDirectDeposit
                 ]
   where
     txHasRelevantInput =
@@ -1148,6 +1226,11 @@ isOurTx tx u
             <$> mapM (isOursState . (view #address)) (tx ^. #collateralOutput)
     txHasRelevantWithdrawal =
         F.or <$> mapM (isOursState . fst) (Map.toList (tx ^. #withdrawals))
+    txHasRelevantDirectDeposit =
+        F.or
+            <$> mapM
+                (isOursState . snd)
+                (Map.keys (tx ^. #directDeposits))
 
     isOursState :: IsOurs s addr => addr -> State s Bool
     isOursState = fmap isJust . state . isOurs
@@ -1415,6 +1498,7 @@ instance Arbitrary (WithPending WalletState) where
                                   collateralOutput = Nothing
                                 , outputs = [out{tokens}]
                                 , withdrawals = mempty
+                                , directDeposits = mempty
                                 , metadata = Nothing
                                 , scriptValidity
                                 }
@@ -1527,6 +1611,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -1579,6 +1664,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -1616,6 +1702,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -1668,6 +1755,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -1705,6 +1793,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -1757,6 +1846,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -1823,6 +1913,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -1875,6 +1966,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -1929,6 +2021,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -2004,6 +2097,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -2112,6 +2206,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -2149,6 +2244,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -2201,6 +2297,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -2238,6 +2335,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -2374,6 +2472,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -2411,6 +2510,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -2463,6 +2563,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -2533,6 +2634,7 @@ blockchain =
                             , tokens = coinToBundle (19999800000 - 1)
                             }
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Just TxScriptInvalid
                 }
@@ -2583,6 +2685,7 @@ blockchain =
                     ]
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Just TxScriptValid
                 }

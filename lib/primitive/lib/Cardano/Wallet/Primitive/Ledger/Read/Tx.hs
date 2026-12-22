@@ -1,3 +1,5 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -9,6 +11,7 @@
 -- License: Apache-2.0
 module Cardano.Wallet.Primitive.Ledger.Read.Tx
     ( primitiveTx
+    , getDirectDeposits
     , SubTx
     , getSubTransactions
     , primitiveSubTx
@@ -17,7 +20,8 @@ module Cardano.Wallet.Primitive.Ledger.Read.Tx
 where
 
 import Cardano.Ledger.Address
-    ( unWithdrawals
+    ( DirectDeposits (..)
+    , unWithdrawals
     )
 import Cardano.Ledger.Dijkstra.TxBody
     ( DijkstraEraTxBody (..)
@@ -79,7 +83,11 @@ import Cardano.Wallet.Primitive.Ledger.Read.Tx.Features.ScriptValidity
     ( getScriptValidity
     )
 import Cardano.Wallet.Primitive.Ledger.Read.Tx.Features.Withdrawals
-    ( getWithdrawals
+    ( fromLedgerWithdrawals
+    , getWithdrawals
+    )
+import Cardano.Wallet.Primitive.Types.RewardAccount
+    ( RewardAccount
     )
 import Cardano.Wallet.Read
     ( Dijkstra
@@ -98,12 +106,16 @@ import Data.Foldable
     ( fold
     , toList
     )
+import Data.Map.Strict
+    ( Map
+    )
 import Prelude
 
 import qualified Cardano.Ledger.Core as Ledger
 import qualified Cardano.Wallet.Primitive.Types.Coin as W
 import qualified Cardano.Wallet.Primitive.Types.Hash as W
 import qualified Cardano.Wallet.Primitive.Types.Tx as W
+import qualified Data.Map.Strict as Map
 
 primitiveTx
     :: IsEra era
@@ -121,9 +133,57 @@ primitiveTx = do
     outputs <- getOutputs . getEraOutputs
     collateralOutput <- getCollateralOutputs . getEraCollateralOutputs
     withdrawals <- fold . getWithdrawals . getEraWithdrawals
+    directDeposits <- getDirectDeposits
     metadata <- getMetadata . getEraMetadata
     scriptValidity <- getScriptValidity . getEraScriptValidity
     pure $ W.Tx{..}
+
+-- | The direct deposits that a top-level transaction declares, in its own
+-- body and in the bodies of all of its sub-transactions.
+--
+-- Only a Dijkstra transaction makes direct deposits. As with withdrawals,
+-- the result is what the bodies declare whether or not the transaction is
+-- phase-2 valid; the ledger applies none of them when it is not.
+getDirectDeposits
+    :: forall era
+     . IsEra era
+    => Tx era
+    -> Map (W.TxLevel, RewardAccount) W.Coin
+getDirectDeposits = case theEra @era of
+    Byron -> none
+    Shelley -> none
+    Allegra -> none
+    Mary -> none
+    Alonzo -> none
+    Babbage -> none
+    Conway -> none
+    Dijkstra -> \(Tx ledgerTx) ->
+        let body = ledgerTx ^. Ledger.bodyTxL
+        in  bodyDirectDeposits W.TopLevel body
+                <> foldMap
+                    getSubTxDirectDeposits
+                    (body ^. subTransactionsTxBodyL)
+  where
+    none = const Map.empty
+
+-- | The direct deposits that a sub-transaction declares in its own body.
+getSubTxDirectDeposits
+    :: SubTx -> Map (W.TxLevel, RewardAccount) W.Coin
+getSubTxDirectDeposits tx =
+    bodyDirectDeposits (W.SubTxLevel $ subTxId tx) (tx ^. Ledger.bodyTxL)
+
+bodyDirectDeposits
+    :: W.TxLevel
+    -> Ledger.TxBody l Dijkstra
+    -> Map (W.TxLevel, RewardAccount) W.Coin
+bodyDirectDeposits level body =
+    Map.mapKeysMonotonic (level,)
+        $ fromLedgerWithdrawals
+        $ unDirectDeposits
+        $ body ^. directDepositsTxBodyL
+
+subTxId :: SubTx -> W.Hash "Tx"
+subTxId = W.Hash . fromShelleyTxId . Ledger.txIdTx
 
 -- | A sub-transaction of a Dijkstra top-level transaction.
 type SubTx = Ledger.Tx Ledger.SubTx Dijkstra
@@ -168,7 +228,7 @@ primitiveSubTx :: SubTx -> W.Tx
 primitiveSubTx tx = W.Tx{..}
   where
     body = tx ^. Ledger.bodyTxL
-    txId = W.Hash $ fromShelleyTxId $ Ledger.txIdTx tx
+    txId = subTxId tx
     txCBOR = Nothing
     fee = Just (W.Coin 0)
     resolvedInputs =
@@ -183,6 +243,7 @@ primitiveSubTx tx = W.Tx{..}
             $ Withdrawals @Dijkstra
             $ unWithdrawals
             $ body ^. Ledger.withdrawalsTxBodyL
+    directDeposits = getSubTxDirectDeposits tx
     metadata = getMetadata (Metadata @Dijkstra $ tx ^. Ledger.auxDataTxL)
     scriptValidity = Just W.TxScriptValid
 

@@ -16,6 +16,7 @@
 module Cardano.Wallet.Primitive.Types.Tx.Tx
     ( -- * Types
       Tx (..)
+    , TxLevel (..)
     , TxMetadata (..)
     , TxMetadataValue (..)
     , TxScriptValidity (..)
@@ -143,6 +144,14 @@ data Tx = Tx
         :: !(Map RewardAccount Coin)
     -- ^ Withdrawals (of funds from a registered reward account) embedded in
     -- a transaction. The order does not matter.
+    , directDeposits
+        :: !(Map (TxLevel, RewardAccount) Coin)
+    -- ^ Direct deposits into reward accounts, as declared by the body of
+    -- the transaction and by the bodies of its sub-transactions. Each key
+    -- names the body that declares the deposit and the account it pays
+    -- into. Only a Dijkstra transaction makes direct deposits, and a
+    -- transaction that is not phase-2 valid makes none of those it
+    -- declares (see 'txScriptInvalid').
     , metadata
         :: !(Maybe TxMetadata)
     -- ^ Semi-structured application-specific extension data stored in the
@@ -189,11 +198,32 @@ instance Buildable Tx where
                 "withdrawals"
                 tupleF
                 (Map.toList $ view #withdrawals t)
+            , blockListF'
+                "direct deposits"
+                (\((level, acct), c) -> tupleF (level, acct, c))
+                (Map.toList $ view #directDeposits t)
             , nameF
                 "metadata"
                 (maybe "" build $ view #metadata t)
             , nameF "scriptValidity" (build $ view #scriptValidity t)
             ]
+
+-- | The body of a transaction in which an item such as a direct deposit is
+-- declared.
+--
+-- A Dijkstra transaction can carry sub-transactions, each with a body of
+-- its own. 'SubTxLevel' names one of them by its transaction id; 'TopLevel'
+-- is the body of the transaction itself.
+data TxLevel
+    = TopLevel
+    | SubTxLevel !TxId
+    deriving (Show, Read, Generic, Ord, Eq)
+
+instance NFData TxLevel
+
+instance Buildable TxLevel where
+    build TopLevel = "top level"
+    build (SubTxLevel subTxId) = "sub-transaction " <> build subTxId
 
 instance Buildable TxScriptValidity where
     build TxScriptValid = "valid"
@@ -274,6 +304,13 @@ txMapTxIds f tx =
         & over
             #resolvedCollateralInputs
             (fmap (first (over #inputId f)))
+        & over
+            #directDeposits
+            -- Deposits whose keys become equal are added together.
+            (Map.mapKeysWith (<>) (first mapLevel))
+  where
+    mapLevel TopLevel = TopLevel
+    mapLevel (SubTxLevel subTxId) = SubTxLevel (f subTxId)
 
 txRemoveAssetId :: Tx -> AssetId -> Tx
 txRemoveAssetId tx asset =

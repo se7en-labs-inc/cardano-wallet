@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE TupleSections #-}
 {-# LANGUAGE TypeApplications #-}
 
 -- |
@@ -16,6 +17,7 @@ import Cardano.Crypto.Hash.Class
     )
 import Cardano.Ledger.Address
     ( Addr
+    , DirectDeposits (..)
     , Withdrawals
     )
 import Cardano.Ledger.Alonzo.Tx
@@ -44,9 +46,13 @@ import Cardano.Ledger.Val
     )
 import Cardano.Wallet.Primitive.Ledger.Read.Tx
     ( SubTx
+    , getDirectDeposits
     , getSubTransactions
     , primitiveSubTx
     , primitiveTx
+    )
+import Cardano.Wallet.Primitive.Ledger.Read.Tx.Features.Withdrawals
+    ( fromLedgerWithdrawals
     )
 import Cardano.Wallet.Read
     ( Tx (..)
@@ -61,11 +67,15 @@ import Data.Function
 import Data.List
     ( nubBy
     )
+import Data.Map.Strict
+    ( Map
+    )
 import Data.Set
     ( Set
     )
 import Test.Cardano.Ledger.Core.Arbitrary
-    ()
+    (
+    )
 import Test.Hspec
     ( Spec
     , describe
@@ -88,7 +98,9 @@ import Prelude
 import qualified Cardano.Ledger.Core as L
 import qualified Cardano.Wallet.Primitive.Types.Coin as W
 import qualified Cardano.Wallet.Primitive.Types.Hash as W
+import qualified Cardano.Wallet.Primitive.Types.RewardAccount as W
 import qualified Cardano.Wallet.Primitive.Types.Tx.Tx as W
+import qualified Data.Map.Strict as Map
 import qualified Data.OMap.Strict as OMap
 import qualified Data.Sequence.Strict as StrictSeq
 
@@ -107,6 +119,17 @@ spec = describe "Cardano.Wallet.Primitive.Ledger.Read.TxSpec" $ do
             $ property prop_subTxSharedFields
         it "has its own id, no fee, no collateral, no CBOR, and is valid"
             $ property prop_subTxOwnFields
+    describe "getDirectDeposits" $ do
+        it "reads the deposits of each body under the level of that body"
+            $ property prop_directDepositsByLevel
+        it "reads what the bodies declare whatever the validity"
+            $ property prop_directDepositsWhenInvalid
+        it "reads none from a Conway transaction"
+            $ getDirectDeposits (Tx (L.mkBasicTx L.mkBasicTxBody) :: Tx ConwayEra)
+                === Map.empty
+        it
+            "gives the deposits of a top-level transaction to its wallet transaction"
+            $ property prop_primitiveTxDirectDeposits
 
 {-------------------------------------------------------------------------------
                                   Properties
@@ -138,6 +161,8 @@ prop_subTxSharedFields =
                 [ W.resolvedInputs sub === W.resolvedInputs top
                 , W.outputs sub === W.outputs top
                 , W.withdrawals sub === W.withdrawals top
+                , Map.mapKeys snd (W.directDeposits sub)
+                    === Map.mapKeys snd (W.directDeposits top)
                 , W.metadata sub === W.metadata top
                 ]
 
@@ -156,6 +181,62 @@ prop_subTxOwnFields =
                 , W.scriptValidity sub === Just W.TxScriptValid
                 ]
 
+-- | The deposits of the top-level body are at the top level, and those of a
+-- sub-transaction are under the id of that sub-transaction.
+prop_directDepositsByLevel :: Property
+prop_directDepositsByLevel =
+    forAll genSubTxFields $ \topFields ->
+        forAll (choose (0, 4)) $ \n ->
+            forAll (vectorOf n genSubTxFields) $ \fields ->
+                let subs =
+                        nubBy
+                            ((==) `on` (L.txIdTx . fst))
+                            [(mkSubTx f, f) | f <- fields]
+                    top =
+                        mkTopTxWith topFields
+                            & L.bodyTxL . subTransactionsTxBodyL
+                                .~ OMap.fromFoldable (fst <$> subs)
+                in  getDirectDeposits (Tx @DijkstraEra top)
+                        === Map.unions
+                            ( atLevel W.TopLevel (fieldDirectDeposits topFields)
+                                : [ atLevel
+                                        (W.SubTxLevel (walletTxId sub))
+                                        (fieldDirectDeposits f)
+                                  | (sub, f) <- subs
+                                  ]
+                            )
+
+prop_directDepositsWhenInvalid :: Property
+prop_directDepositsWhenInvalid =
+    forAll genSubTxFields $ \fields ->
+        let valid = mkTopTxWith fields
+            invalid = valid & isPhase2ValidTxL .~ Phase2Invalid
+        in  getDirectDeposits (Tx @DijkstraEra invalid)
+                === getDirectDeposits (Tx @DijkstraEra valid)
+
+prop_primitiveTxDirectDeposits :: Property
+prop_primitiveTxDirectDeposits =
+    forAll genSubTxFields $ \fields ->
+        forAll (listOf1 genSubTxFields) $ \subFields ->
+            let top =
+                    mkTopTxWith fields
+                        & L.bodyTxL . subTransactionsTxBodyL
+                            .~ OMap.fromFoldable (mkSubTx <$> subFields)
+                tx = Tx @DijkstraEra top
+            in  W.directDeposits (primitiveTx tx) === getDirectDeposits tx
+
+atLevel
+    :: W.TxLevel
+    -> DirectDeposits
+    -> Map (W.TxLevel, W.RewardAccount) W.Coin
+atLevel level =
+    Map.mapKeys (level,) . fromLedgerWithdrawals . unDirectDeposits
+
+walletTxId :: SubTx -> W.Hash "Tx"
+walletTxId sub =
+    let TxId ledgerId = L.txIdTx sub
+    in  W.Hash (hashToBytes (extractHash ledgerId))
+
 {-------------------------------------------------------------------------------
                                   Generators
 -------------------------------------------------------------------------------}
@@ -164,6 +245,7 @@ data SubTxFields = SubTxFields
     { fieldInputs :: Set TxIn
     , fieldOutputs :: [(Addr, Coin)]
     , fieldWithdrawals :: Withdrawals
+    , fieldDirectDeposits :: DirectDeposits
     }
     deriving (Show)
 
@@ -173,6 +255,7 @@ genSubTxFields =
         <$> arbitrary
         <*> (choose (0, 3) >>= flip vectorOf arbitrary)
         <*> arbitrary
+        <*> arbitrary
 
 mkSubTx :: SubTxFields -> SubTx
 mkSubTx f =
@@ -181,6 +264,7 @@ mkSubTx f =
         & L.inputsTxBodyL .~ fieldInputs f
         & L.outputsTxBodyL .~ outputsOf f
         & L.withdrawalsTxBodyL .~ fieldWithdrawals f
+        & directDepositsTxBodyL .~ fieldDirectDeposits f
 
 -- | A top-level transaction with the given validity flag whose
 -- sub-transactions are the given ones.
@@ -201,6 +285,7 @@ mkTopTxWith f =
             & L.inputsTxBodyL .~ fieldInputs f
             & L.outputsTxBodyL .~ outputsOf f
             & L.withdrawalsTxBodyL .~ fieldWithdrawals f
+            & directDepositsTxBodyL .~ fieldDirectDeposits f
         )
         & isPhase2ValidTxL .~ Phase2Valid
 

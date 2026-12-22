@@ -28,6 +28,7 @@ import Cardano.Wallet.DB.Sqlite.Schema
     , TxCollateral (..)
     , TxCollateralOut (..)
     , TxCollateralOutToken (..)
+    , TxDirectDeposit (..)
     , TxIn (..)
     , TxOut (..)
     , TxOutToken (..)
@@ -40,6 +41,7 @@ import Cardano.Wallet.DB.Store.Transactions.Model
     ( DeltaTxSet (..)
     , TxRelation (..)
     , TxSet (..)
+    , directDepositOrd
     , tokenCollateralOrd
     , tokenOutOrd
     )
@@ -122,6 +124,7 @@ updateTxSet change = case change of
         deleteWhere [TxCollateralOutTokenTxId <-. tids]
         deleteWhere [TxCollateralOutTxId <-. tids]
         deleteWhere [TxWithdrawalTxId <-. tids]
+        deleteWhere [TxDirectDepositTxId <-. tids]
         deleteWhere [CborTxId <-. tids]
 
 write :: TxSet -> SqlPersistT IO ()
@@ -133,6 +136,7 @@ write txs = do
     deleteWhere @_ @_ @TxCollateralOutToken mempty
     deleteWhere @_ @_ @TxCollateralOut mempty
     deleteWhere @_ @_ @TxWithdrawal mempty
+    deleteWhere @_ @_ @TxDirectDeposit mempty
     deleteWhere @_ @_ @CBOR mempty
     putTxSet txs
 
@@ -146,6 +150,7 @@ putTxSet (TxSet tx_map) = do
     repsertMany' $ (tx_list >>= maybeToList . collateralOuts) <&> fst
     repsertMany' $ (tx_list >>= maybeToList . collateralOuts) >>= snd
     repsertMany' $ tx_list >>= withdrawals
+    repsertMany' $ tx_list >>= directDeposits
     repsertMany' $ tx_list >>= maybeToList . cbor
   where
     tx_list = toList tx_map
@@ -171,6 +176,7 @@ selectTxSet = TxSet <$> select
         collateralOutputs <-
             fmap getFirst <$> mkMap txCollateralOutTxId selectListAll
         withs <- mkMap txWithdrawalTxId selectListAll
+        deposits <- mkMap txDirectDepositTxId selectListAll
         outTokens <- mkMap txOutTokenTxId selectListAll
         collateralTokens <- mkMap txCollateralOutTokenTxId selectListAll
         cbors <- mkMap cborTxId selectListAll
@@ -181,6 +187,7 @@ selectTxSet = TxSet <$> select
                     , Map.keysSet outputs
                     , Map.keysSet collateralOutputs
                     , Map.keysSet withs
+                    , Map.keysSet deposits
                     , Map.keysSet outTokens
                     , Map.keysSet collateralTokens
                     ]
@@ -211,6 +218,8 @@ selectTxSet = TxSet <$> select
                             $ (id &&& selectCollateralTokens k)
                                 <$> Map.findWithDefault Nothing k collateralOutputs
                     , withdrawals = sortOn txWithdrawalAccount $ orEmpty k withs
+                    , directDeposits =
+                        sortOn directDepositOrd $ orEmpty k deposits
                     , cbor = getFirst $ Map.findWithDefault (First Nothing) k cbors
                     }
 
@@ -247,6 +256,7 @@ selectTx k = select
                 outputs <- selectK TxOutputTxId
                 collateralOutputs <- selectK TxCollateralOutTxId
                 withds <- selectK TxWithdrawalTxId
+                deposits <- selectK TxDirectDepositTxId
                 outTokens <- selectK TxOutTokenTxId
                 collateralTokens <- selectK TxCollateralOutTokenTxId
                 let
@@ -269,6 +279,7 @@ selectTx k = select
                             listToMaybe collateralOutputs
                                 <&> (,sortOn tokenCollateralOrd collateralTokens)
                         , withdrawals = sortOn txWithdrawalAccount withds
+                        , directDeposits = sortOn directDepositOrd deposits
                         , cbor = listToMaybe mcbor
                         }
             cbor' : _ -> pure $ Just $ Right cbor'

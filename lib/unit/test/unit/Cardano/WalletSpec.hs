@@ -2173,6 +2173,7 @@ walletListsOnlyRelatedAssets txId txMeta =
                     , collateralOutput = Nothing
                     , metadata = mempty
                     , withdrawals = mempty
+                    , directDeposits = mempty
                     , scriptValidity = Nothing
                     }
         assets <- listHistoricalAssets [(tx, txMeta)]
@@ -2299,6 +2300,7 @@ instance Arbitrary GenSubmissions where
                 , outputs = []
                 , collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }
@@ -3010,6 +3012,7 @@ dummyTransactionLayer =
                         , outputs = []
                         , collateralOutput = Nothing
                         , withdrawals = mempty
+                        , directDeposits = mempty
                         , metadata = Nothing
                         , scriptValidity = Nothing
                         }

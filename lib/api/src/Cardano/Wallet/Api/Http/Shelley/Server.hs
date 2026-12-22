@@ -122,6 +122,8 @@ module Cardano.Wallet.Api.Http.Shelley.Server
     , getCurrentEpoch
     , MkApiWallet
     , depositReturnedFromCertificates
+    , depositTakenByBody
+    , mkApiDirectDeposit
 
       -- * Workers
     , manageRewardBalance
@@ -377,6 +379,7 @@ import Cardano.Wallet.Api.Types
     , ApiDRepSummary (..)
     , ApiDecodeTransactionPostData (..)
     , ApiDecodedTransaction (..)
+    , ApiDirectDeposit (..)
     , ApiExternalInput (..)
     , ApiFee (..)
     , ApiForeignStakeKey (..)
@@ -422,6 +425,7 @@ import Cardano.Wallet.Api.Types
     , ApiTxId (..)
     , ApiTxInput (..)
     , ApiTxInputGeneral (..)
+    , ApiTxLevel (..)
     , ApiTxMetadata (..)
     , ApiTxOutputGeneral (..)
     , ApiUtxoStatistics (..)
@@ -949,7 +953,8 @@ import qualified Cardano.Wallet.Primitive.Types.Tx.SealedTx as W
     ( SealedTx
     )
 import qualified Cardano.Wallet.Primitive.Types.Tx.Tx as W
-    ( TxMetadata
+    ( TxLevel (..)
+    , TxMetadata
     , TxScriptValidity
     )
 import qualified Cardano.Wallet.Primitive.Types.Tx.TxMeta as W
@@ -2700,6 +2705,7 @@ postTransactionOld ctx@ApiLayer{..} argGenChange (ApiT wid) body = do
                 , txOutputs = builtTx ^. #outputs
                 , txCollateralOutput = builtTx ^. #collateralOutput
                 , txWithdrawals = builtTx ^. #withdrawals
+                , txDirectDeposits = builtTx ^. #directDeposits
                 , txMeta = builtTxMeta
                 , txMetadata = builtTx ^. #metadata
                 , txTime
@@ -2826,6 +2832,7 @@ mkApiTransactionFromInfo ti wrk deposit info metadataSchema = do
                 , txOutputs = info ^. #txInfoOutputs
                 , txCollateralOutput = info ^. #txInfoCollateralOutput
                 , txWithdrawals = info ^. #txInfoWithdrawals
+                , txDirectDeposits = info ^. #txInfoDirectDeposits
                 , txMeta = info ^. #txInfoMeta
                 , txMetadata = info ^. #txInfoMetadata
                 , txTime = info ^. #txInfoTime
@@ -4436,6 +4443,7 @@ joinStakePool
                     , txOutputs = builtTx ^. #outputs
                     , txCollateralOutput = builtTx ^. #collateralOutput
                     , txWithdrawals = builtTx ^. #withdrawals
+                    , txDirectDeposits = builtTx ^. #directDeposits
                     , txMeta = builtTxMeta
                     , txMetadata = Nothing
                     , txTime
@@ -4709,6 +4717,7 @@ joinDRep
                     , txOutputs = builtTx ^. #outputs
                     , txCollateralOutput = builtTx ^. #collateralOutput
                     , txWithdrawals = builtTx ^. #withdrawals
+                    , txDirectDeposits = builtTx ^. #directDeposits
                     , txMeta = builtTxMeta
                     , txMetadata = Nothing
                     , txTime
@@ -4775,6 +4784,7 @@ quitStakePool ctx@ApiLayer{..} (ApiT walletId) body = do
                 , txOutputs = builtTx ^. #outputs
                 , txCollateralOutput = builtTx ^. #collateralOutput
                 , txWithdrawals = builtTx ^. #withdrawals
+                , txDirectDeposits = builtTx ^. #directDeposits
                 , txMeta = builtTxMeta
                 , txMetadata = Nothing
                 , txTime
@@ -5097,6 +5107,7 @@ migrateWallet ctx@ApiLayer{..} withdrawalType (ApiT wid) postData = do
                     , txOutputs = tx ^. #outputs
                     , txCollateralOutput = tx ^. #collateralOutput
                     , txWithdrawals = tx ^. #withdrawals
+                    , txDirectDeposits = tx ^. #directDeposits
                     , txMeta
                     , txMetadata = Nothing
                     , txTime
@@ -5616,6 +5627,7 @@ data MkApiTransactionParams = MkApiTransactionParams
     , txOutputs :: [TxOut]
     , txCollateralOutput :: Maybe TxOut
     , txWithdrawals :: Map RewardAccount Coin
+    , txDirectDeposits :: Map (W.TxLevel, RewardAccount) Coin
     , txMeta :: W.TxMeta
     , txMetadata :: Maybe W.TxMetadata
     , txTime :: UTCTime
@@ -5651,12 +5663,12 @@ mkApiTransaction timeInterpreter wrk timeRefLens tx = do
     expRef <-
         liftIO $ traverse makeApiSlotReference' (tx ^. #txMeta . #expiry)
     parsedValues <- traverse parseTxCBOR $ tx ^. #txCBOR
-    rewardAcctM <- case parsedValues of
-        Nothing -> pure Nothing
-        Just _
-            | hasDelegation (Proxy @s) ->
-                readRewardAccount db (keyFlavorFromState @s)
-            | otherwise -> pure Nothing
+    let needsRewardAccount =
+            isJust parsedValues || not (Map.null $ tx ^. #txDirectDeposits)
+    rewardAcctM <-
+        if needsRewardAccount && hasDelegation (Proxy @s)
+            then readRewardAccount db (keyFlavorFromState @s)
+            else pure Nothing
     parsedCertificates <-
         traverse (getApiAnyCertificates rewardAcctM) parsedValues
     parsedMintBurn <-
@@ -5704,6 +5716,9 @@ mkApiTransaction timeInterpreter wrk timeRefLens tx = do
                 ApiT <$> (view #scriptIntegrity =<< parsedValues)
             , extraSignatures =
                 ApiT <$> (view #extraSignatures =<< maybe [] pure parsedValues)
+            , directDeposits =
+                mkApiDirectDeposit @n (fst <$> rewardAcctM)
+                    <$> Map.toList (tx ^. #txDirectDeposits)
             }
   where
     -- Since tx expiry can be far in the future, we use unsafeExtendSafeZone for
@@ -5735,35 +5750,60 @@ mkApiTransaction timeInterpreter wrk timeRefLens tx = do
             pure []
 
     depositIfAny :: Natural
-    depositIfAny
-        | tx ^. (#txMeta . #direction) == W.Outgoing =
-            if totalIn < totalOut
-                then 0
-                else totalIn - totalOut
-        | otherwise = 0
+    depositIfAny =
+        depositTakenByBody
+            (tx ^. #txMeta . #direction)
+            (tx ^. #txId)
+            (tx ^. #txInputs)
+            (tx ^. #txWithdrawals)
+            (tx ^. #txOutputs)
+            (tx ^. #txFee)
+            (tx ^. #txDirectDeposits)
 
     reclaimIfAny :: Maybe RewardAccount -> Maybe ParsedTxCBOR -> Natural
     reclaimIfAny acctM parsed =
         depositReturnedFromCertificates acctM (view #certificates <$> parsed)
-
-    totalIn :: Natural
-    totalIn =
-        sum (txOutValue <$> mapMaybe snd (tx ^. #txInputs))
-            + sum (fromIntegral . unCoin <$> Map.elems (tx ^. #txWithdrawals))
-
-    totalOut :: Natural
-    totalOut =
-        sum (txOutValue <$> tx ^. #txOutputs)
-            + maybe 0 (fromIntegral . unCoin) (tx ^. #txFee)
-
-    txOutValue :: TxOut -> Natural
-    txOutValue = fromIntegral . unCoin . TxOut.coin
 
     toAddressAmountNoAssets
         :: TxOut
         -> AddressAmountNoAssets (ApiAddress n)
     toAddressAmountNoAssets (TxOut addr (TokenBundle.TokenBundle coin _)) =
         AddressAmountNoAssets (ApiAddress addr) (ApiAmount.fromCoin coin)
+
+-- | The deposit that an outgoing transaction takes: what its inputs and
+-- withdrawals hold beyond its outputs, its fee and its direct deposits.
+-- Returns 0 for an incoming transaction.
+--
+-- Only the direct deposits that the entry's own body declares are
+-- subtracted: those at the top level, and those under the entry's own id,
+-- which is how the entry of a sub-transaction lists its own. The ledger
+-- balances a transaction together with all of its sub-transactions, so value
+-- that one body provides for another is counted here as a deposit.
+depositTakenByBody
+    :: W.Direction
+    -> Hash "Tx"
+    -> [(TxIn, Maybe TxOut)]
+    -> Map RewardAccount Coin
+    -> [TxOut]
+    -> Maybe Coin
+    -> Map (W.TxLevel, RewardAccount) Coin
+    -> Natural
+depositTakenByBody dir ownId ins wdrls outs feeM deposits
+    | dir == W.Outgoing && totalIn > totalOut = totalIn - totalOut
+    | otherwise = 0
+  where
+    totalIn =
+        sum (txOutValue <$> mapMaybe snd ins)
+            + sum (unCoin <$> Map.elems wdrls)
+    totalOut =
+        sum (txOutValue <$> outs)
+            + maybe 0 unCoin feeM
+            + sum
+                [ unCoin c
+                | ((txLevel, _), c) <- Map.toList deposits
+                , txLevel == W.TopLevel || txLevel == W.SubTxLevel ownId
+                ]
+    txOutValue = unCoin . TxOut.coin
 
 -- | Sum the exact deposit refund amounts from the wallet's own
 -- deregistration certificates parsed from the transaction CBOR.
@@ -5802,6 +5842,23 @@ mkApiFee mDeposit minCoins (Percentile estMin, Percentile estMax) =
         , estimatedMax = ApiAmount.fromCoin (feeToCoin estMax)
         , minimumCoins = ApiAmount.fromCoin <$> minCoins
         , deposit = maybe mempty ApiAmount.fromCoin mDeposit
+        }
+
+-- | Promote a direct deposit to the API type, marking those into the
+-- wallet's reward account as ours.
+mkApiDirectDeposit
+    :: forall n
+     . Maybe RewardAccount
+    -> ((W.TxLevel, RewardAccount), Coin)
+    -> ApiDirectDeposit n
+mkApiDirectDeposit ourAcctM ((txLevel, acct), c) =
+    ApiDirectDeposit
+        { stakeAddress = ApiRewardAccount acct
+        , amount = ApiAmount.fromCoin c
+        , ours = Just acct == ourAcctM
+        , level = case txLevel of
+            W.TopLevel -> ApiTopLevel
+            W.SubTxLevel subTxId -> ApiSubTxLevel (ApiT subTxId)
         }
 
 mkApiWithdrawal

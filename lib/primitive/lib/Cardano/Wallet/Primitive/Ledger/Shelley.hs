@@ -848,6 +848,7 @@ fromGenesisData g =
                 , -- Collateral outputs were not supported at the time of genesis:
                   collateralOutput = Nothing
                 , withdrawals = mempty
+                , directDeposits = mempty
                 , metadata = Nothing
                 , scriptValidity = Nothing
                 }

@@ -96,7 +96,8 @@ import Cardano.Wallet.Primitive.Types.Tx.SealedTx
     , unPersistSealedTx
     )
 import Cardano.Wallet.Primitive.Types.Tx.Tx
-    ( TxMetadata
+    ( TxLevel (..)
+    , TxMetadata
     , TxScriptValidity (..)
     )
 import Cardano.Wallet.Primitive.Types.Tx.TxMeta
@@ -125,6 +126,7 @@ import Data.Aeson
     ( FromJSON (..)
     , ToJSON (..)
     , Value (..)
+    , withText
     )
 import Data.Aeson.Extra
     ( aesonFromText
@@ -827,6 +829,37 @@ instance PersistField TxScriptValidity where
 
 instance PersistFieldSql TxScriptValidity where
     sqlType _ = sqlType (Proxy @(Maybe Bool))
+
+----------------------------------------------------------------------------
+-- TxLevel
+
+-- | The body of a transaction itself is stored as @top@, and that of one of
+-- its sub-transactions as the sub-transaction's id.
+txLevelToText :: TxLevel -> Text
+txLevelToText = \case
+    TopLevel -> "top"
+    SubTxLevel subTxId -> toText subTxId
+
+txLevelFromText :: Text -> Either Text TxLevel
+txLevelFromText = \case
+    "top" -> Right TopLevel
+    t ->
+        bimap ("not a valid transaction level: " <>) SubTxLevel
+            $ fromText' t
+
+instance PersistField TxLevel where
+    toPersistValue = toPersistValue . txLevelToText
+    fromPersistValue = fromPersistValue >=> txLevelFromText
+
+instance PersistFieldSql TxLevel where
+    sqlType _ = sqlType (Proxy @Text)
+
+instance ToJSON TxLevel where
+    toJSON = String . txLevelToText
+
+instance FromJSON TxLevel where
+    parseJSON =
+        withText "TxLevel" $ either (fail . T.unpack) pure . txLevelFromText
 
 ----------------------------------------------------------------------------
 -- Other

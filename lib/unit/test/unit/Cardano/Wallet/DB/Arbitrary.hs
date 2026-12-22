@@ -182,7 +182,9 @@ import Cardano.Wallet.Primitive.Types.TokenMap.Gen
     , shrinkTokenMap
     )
 import Cardano.Wallet.Primitive.Types.Tx.Gen
-    ( genTxScriptValidity
+    ( genTxLevel
+    , genTxScriptValidity
+    , shrinkTxLevel
     , shrinkTxScriptValidity
     )
 import Cardano.Wallet.Primitive.Types.Tx.Metadata.Gen
@@ -191,6 +193,7 @@ import Cardano.Wallet.Primitive.Types.Tx.Metadata.Gen
     )
 import Cardano.Wallet.Primitive.Types.Tx.Tx
     ( Tx (..)
+    , TxLevel
     , TxMetadata
     , TxScriptValidity (..)
     )
@@ -543,11 +546,13 @@ instance Arbitrary TxCBOR where
             return $ BL.pack $ take 500 bytes
 
 instance Arbitrary Tx where
-    shrink (Tx _tid cbor fees ins cins outs cout wdrls md validity) =
-        [ mkTx cbor fees ins' cins' outs' cout' wdrls' md' validity'
-        | (ins', cins', outs', cout', wdrls', md', validity') <-
+    shrink (Tx _tid cbor fees ins cins outs cout wdrls deposits md validity) =
+        [ (mkTx cbor fees ins' cins' outs' cout' wdrls' md' validity')
+            { directDeposits = deposits'
+            }
+        | (ins', cins', outs', cout', wdrls', deposits', md', validity') <-
             shrink
-                (ins, cins, outs, cout, wdrls, md, validity)
+                (ins, cins, outs, cout, wdrls, deposits, md, validity)
         ]
 
     arbitrary = do
@@ -556,10 +561,17 @@ instance Arbitrary Tx where
         outs <- fmap (L.take 5 . getNonEmpty) arbitrary
         cout <- arbitrary
         wdrls <- fmap (Map.fromList . L.take 5) arbitrary
+        deposits <- fmap (Map.fromList . L.take 3) arbitrary
         fees <- arbitrary
-        mkTx Nothing fees ins cins outs cout wdrls
-            <$> arbitrary
-            <*> liftArbitrary genTxScriptValidity
+        tx <-
+            mkTx Nothing fees ins cins outs cout wdrls
+                <$> arbitrary
+                <*> liftArbitrary genTxScriptValidity
+        pure tx{directDeposits = deposits}
+
+instance Arbitrary TxLevel where
+    arbitrary = genTxLevel
+    shrink = shrinkTxLevel
 
 instance Arbitrary TokenMap where
     arbitrary = genTokenMap
